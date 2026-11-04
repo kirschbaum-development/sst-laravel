@@ -430,9 +430,9 @@ describe('deployed configuration', () => {
 
   it('builds the deploy stage with OPcache on unless config.opcache is false', () => {
     expect(find('docker-build:index:Image', 'Full-WebImageFull-Web').inputs.target).toBe('deploy');
-    expect(buildArgs('Full-WebImageFull-Web')).toMatchObject({ PHP_OPCACHE_ENABLE: '1', PHP_VERSION: '8.3' });
-    expect(buildArgs('Full-queueImageFull-queue')).toMatchObject({ PHP_OPCACHE_ENABLE: '1' });
-    expect(buildArgs('Custom-apiImageCustom-api')).toMatchObject({ PHP_OPCACHE_ENABLE: '0' });
+    expect(buildArgs('Full-WebImageFull-Web')).toMatchObject({ SST_PHP_OPCACHE_ENABLE: '1', PHP_VERSION: '8.3' });
+    expect(buildArgs('Full-queueImageFull-queue')).toMatchObject({ SST_PHP_OPCACHE_ENABLE: '1' });
+    expect(buildArgs('Custom-apiImageCustom-api')).toMatchObject({ SST_PHP_OPCACHE_ENABLE: '0' });
   });
 
   it('gives each component its own build folder', () => {

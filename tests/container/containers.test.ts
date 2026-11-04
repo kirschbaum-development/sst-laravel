@@ -104,16 +104,17 @@ const exitCode = (container: string) => Number(run(['inspect', '--format', '{{.S
 const logs = (container: string) => run(['logs', container]).output;
 
 /**
- * Stops the container with SIGTERM and returns how long it took. The images
- * declare STOPSIGNAL SIGQUIT, but s6-overlay ignores SIGQUIT (its handler is
- * empty), so `stop` would wait for its timeout and SIGKILL the container.
+ * Stops the container with the image's STOPSIGNAL, the signal ECS sends, and
+ * returns how long it took. A signal s6-overlay ignores, such as SIGQUIT,
+ * takes the whole timeout and ends with SIGKILL (exit code 137).
  */
-const stopWithSigterm = async (container: string) => {
+const stop = (container: string) => {
   const started = Date.now();
-  run(['kill', '--signal', 'TERM', container]);
-  await waitFor(() => (isRunning(container) ? undefined : true), 30000, `${container} to stop`);
+  run(['stop', '--time', '30', container]);
   return Date.now() - started;
 };
+
+const opcacheEnabled = (container: string) => run(['exec', container, 'php', '-r', 'echo ini_get("opcache.enable");']).output;
 
 const hostPort = (container: string, port: number) => {
   const match = run(['port', container, `${port}/tcp`]).output.trim().match(/:(\d+)\s*$/m);
@@ -179,6 +180,7 @@ async function buildPlanImage(app: string, plan: ServicePlan, deployPath: string
     absSitePath: context,
     packagePath: packageRoot,
     php: Number(phpVersion),
+    opcache: config?.opcache,
     phpExtensions: config?.phpExtensions,
     buildCommands: config?.buildCommands,
     servicesPath: plan.buildPath,
@@ -255,7 +257,7 @@ beforeAll(async () => {
 
   app = await buildApp('App', appConfig);
   // A web container without background processes.
-  plain = await buildApp('Plain', { config: { php: Number(phpVersion) }, web: {} });
+  plain = await buildApp('Plain', { config: { php: Number(phpVersion), opcache: false }, web: {} });
 }, 30 * 60 * 1000);
 
 afterAll(() => {
@@ -279,6 +281,14 @@ describe('image customization', () => {
     expect(run(['exec', container, 'cat', '/usr/local/share/sst-laravel-build-test']).output).toBe("it's custom\nliteral $HOME\n");
     expect(run(['exec', container, 'php', '-r', 'echo ini_get("memory_limit");']).output).toBe('192M');
     expect(run(['exec', container, 'id', '-u']).output.trim()).toBe('33');
+  });
+
+  it.each(['web', 'workers[queue]', 'reverb'])('%s has OPcache on by default', (label) => {
+    expect(opcacheEnabled(startContainer(app.images[label]))).toBe('1');
+  });
+
+  it('turns OPcache off with config.opcache false', () => {
+    expect(opcacheEnabled(startContainer(plain.images.web))).toBe('0');
   });
 
   it('does not leak customization into another component', () => {
@@ -378,7 +388,7 @@ describe(`web without background processes (serversideup/php:${phpVersion}-fpm-n
     expect(processes(container).some((process) => process.command.includes('artisan'))).toBe(false);
     expect(processes(container).filter((process) => process.uid !== WWW_DATA)).toEqual([]);
     expectCleanBoot(container);
-    expect(await stopWithSigterm(container)).toBeLessThan(20000);
+    expect(stop(container)).toBeLessThan(20000);
     expect(exitCode(container)).toBe(0);
   }, 120000);
 });
@@ -448,8 +458,8 @@ describe(`web (serversideup/php:${phpVersion}-fpm-nginx)`, () => {
       .toContainEqual(expect.objectContaining({ sst_laravel: 'process_exit', process: 'pulse', exit_code: 137, action: 'restart' }));
   });
 
-  it('stops gracefully on SIGTERM', async () => {
-    expect(await stopWithSigterm(container)).toBeLessThan(20000);
+  it('stops gracefully with its stop signal', () => {
+    expect(stop(container)).toBeLessThan(20000);
     expect(exitCode(container)).toBe(0);
   });
 });
@@ -515,10 +525,10 @@ describe(`worker (serversideup/php:${phpVersion}-cli)`, () => {
     expect(logs(container)).toContain('exited with code 137. Stopping the container.');
   }, 120000);
 
-  it('stops gracefully on SIGTERM, without the finish scripts stopping it again', async () => {
+  it('stops gracefully with its stop signal, without the finish scripts stopping it again', async () => {
     const container = await startWorker();
 
-    expect(await stopWithSigterm(container)).toBeLessThan(20000);
+    expect(stop(container)).toBeLessThan(20000);
     expect(exitCode(container)).toBe(0);
     expect(logs(container)).not.toContain('Stopping the container.');
   }, 120000);

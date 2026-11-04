@@ -5,6 +5,13 @@ All notable changes to this package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Containers shut down gracefully when ECS stops them. The images declared `STOPSIGNAL SIGQUIT`, which Fargate sends since December 2025, but s6-overlay ignores `SIGQUIT`, so ECS killed Horizon, queue workers, and in-flight requests at the end of the stop timeout. Both images now stop on `SIGTERM`.
+- `config.opcache` takes effect with every builder. The Docker builder without BuildKit and Podman read the base image's `PHP_OPCACHE_ENABLE=0` instead of the build arg, so OPcache was off in images they built. BuildKit, which SST deploys with, was not affected. With OPcache on, ServerSideUp doesn't check files for changes (`PHP_OPCACHE_VALIDATE_TIMESTAMPS=0`); the images don't change at runtime.
+
 ## [0.8.1]
 
 ### Fixed

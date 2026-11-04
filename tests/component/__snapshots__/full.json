@@ -1753,8 +1753,8 @@
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Full/worker-pulse",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Full/deploy",
         "PHP_EXTENSIONS": "imagick pdo_pgsql",
-        "PHP_OPCACHE_ENABLE": "1",
-        "PHP_VERSION": "8.3"
+        "PHP_VERSION": "8.3",
+        "SST_PHP_OPCACHE_ENABLE": "1"
       },
       "buildOnPreview": true,
       "cacheFrom": [
@@ -1824,8 +1824,8 @@
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Full/worker-queue",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Full/deploy",
         "PHP_EXTENSIONS": "imagick pdo_pgsql",
-        "PHP_OPCACHE_ENABLE": "1",
-        "PHP_VERSION": "8.3"
+        "PHP_VERSION": "8.3",
+        "SST_PHP_OPCACHE_ENABLE": "1"
       },
       "buildOnPreview": true,
       "cacheFrom": [
@@ -1895,8 +1895,8 @@
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Full/worker-reverb",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Full/deploy",
         "PHP_EXTENSIONS": "imagick pdo_pgsql",
-        "PHP_OPCACHE_ENABLE": "1",
-        "PHP_VERSION": "8.3"
+        "PHP_VERSION": "8.3",
+        "SST_PHP_OPCACHE_ENABLE": "1"
       },
       "buildOnPreview": true,
       "cacheFrom": [
@@ -1965,8 +1965,8 @@
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Full/web",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Full/deploy",
         "PHP_EXTENSIONS": "imagick pdo_pgsql",
-        "PHP_OPCACHE_ENABLE": "1",
-        "PHP_VERSION": "8.3"
+        "PHP_VERSION": "8.3",
+        "SST_PHP_OPCACHE_ENABLE": "1"
       },
       "buildOnPreview": true,
       "cacheFrom": [

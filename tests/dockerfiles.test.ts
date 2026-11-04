@@ -88,7 +88,7 @@ describe.each([
     expect(content).not.toMatch(/^COPY [^\n]* \. \/var\/www\/html$/m);
   });
 
-  it('passes PHP_OPCACHE_ENABLE on to the container', () => {
-    expect(parseDockerfile(dockerfile).content).toContain('ENV PHP_OPCACHE_ENABLE=${PHP_OPCACHE_ENABLE}');
+  it('passes the OPcache build arg on to the container', () => {
+    expect(parseDockerfile(dockerfile).content).toContain('ENV PHP_OPCACHE_ENABLE=${SST_PHP_OPCACHE_ENABLE}');
   });
 });

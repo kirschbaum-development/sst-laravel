@@ -51,12 +51,14 @@ FROM base as deploy
 
 ARG CUSTOM_CONF_PATH
 ARG DEPLOY_PATH=/.sst/laravel/deploy
-ARG PHP_OPCACHE_ENABLE=1
+ARG SST_PHP_OPCACHE_ENABLE=1
 
 ENV CONTAINER_TYPE=web
 
-# OPcache, on unless `config.opcache` is false
-ENV PHP_OPCACHE_ENABLE=${PHP_OPCACHE_ENABLE}
+# OPcache, on unless `config.opcache` is false. The build arg has its own
+# name: the base image sets ENV PHP_OPCACHE_ENABLE=0, which the legacy builder
+# and Podman expand in place of an ARG of the same name.
+ENV PHP_OPCACHE_ENABLE=${SST_PHP_OPCACHE_ENABLE}
 
 # ServerSideUp's PHP-FPM wraps log lines at 8 KB. Raise the limit above the
 # 16 KB Fargate keeps in one log event, so a long JSON line stays one line.
@@ -91,3 +93,9 @@ RUN test -f /etc/s6-overlay/user-bundles.d/user/type && test ! -e /etc/s6-overla
 
 # Drop back to our unprivileged user
 USER www-data
+
+# The base image declares STOPSIGNAL SIGQUIT, but s6-overlay's SIGQUIT handler
+# is empty, so the container would run until it is killed. s6-overlay shuts
+# down gracefully on SIGTERM. Docker and ECS on Fargate send the image's
+# STOPSIGNAL.
+STOPSIGNAL SIGTERM

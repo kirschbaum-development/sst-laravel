@@ -700,8 +700,8 @@
       "buildArgs": {
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Vault/web",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Vault/deploy",
-        "PHP_OPCACHE_ENABLE": "1",
-        "PHP_VERSION": "8.4"
+        "PHP_VERSION": "8.4",
+        "SST_PHP_OPCACHE_ENABLE": "1"
       },
       "buildOnPreview": true,
       "cacheFrom": [

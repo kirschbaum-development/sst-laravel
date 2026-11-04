@@ -78,7 +78,7 @@ export function buildImage(options: ImageOptions) {
     target: 'deploy',
     args: {
       PHP_VERSION: (options.php ?? 8.4).toString(),
-      PHP_OPCACHE_ENABLE: output(options.opcache).apply((opcache) => (opcache === false ? '0' : '1')),
+      SST_PHP_OPCACHE_ENABLE: output(options.opcache).apply((opcache) => (opcache === false ? '0' : '1')),
       ...(options.phpExtensions !== undefined ? { PHP_EXTENSIONS: output(options.phpExtensions).apply(serializePhpExtensions) } : {}),
       ...(options.buildCommands !== undefined ? { BUILD_COMMANDS: output(options.buildCommands).apply(serializeBuildCommands) } : {}),
       ...(options.confPath ? { CONF_PATH: relative(options.confPath) } : {}),

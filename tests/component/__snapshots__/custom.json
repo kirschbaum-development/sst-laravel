@@ -519,8 +519,8 @@
         "CONF_PATH": "/pkg/@kirschbaum-development/laravel/Custom/conf",
         "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/Custom/worker-api",
         "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/Custom/deploy",
-        "PHP_OPCACHE_ENABLE": "0",
-        "PHP_VERSION": "8.4"
+        "PHP_VERSION": "8.4",
+        "SST_PHP_OPCACHE_ENABLE": "0"
       },
       "buildOnPreview": true,
       "cacheFrom": [

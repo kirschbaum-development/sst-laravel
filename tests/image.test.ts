@@ -60,9 +60,9 @@ describe('buildImage', () => {
     [undefined, '1'],
     [true, '1'],
     [false, '0'],
-  ])('sets PHP_OPCACHE_ENABLE for opcache %s', async (opcache, expected) => {
+  ])('sets SST_PHP_OPCACHE_ENABLE for opcache %s', async (opcache, expected) => {
     const value = await new Promise((resolve) =>
-      buildImage({ ...options, role: 'web', opcache }).args.PHP_OPCACHE_ENABLE.apply(resolve),
+      buildImage({ ...options, role: 'web', opcache }).args.SST_PHP_OPCACHE_ENABLE.apply(resolve),
     );
 
     expect(value).toBe(expected);

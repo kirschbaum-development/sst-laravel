@@ -71,12 +71,14 @@ FROM base AS deploy
 
 ARG CUSTOM_CONF_PATH
 ARG DEPLOY_PATH=/.sst/laravel/deploy
-ARG PHP_OPCACHE_ENABLE=1
+ARG SST_PHP_OPCACHE_ENABLE=1
 
 ENV CONTAINER_TYPE=cli
 
-# OPcache, on unless `config.opcache` is false
-ENV PHP_OPCACHE_ENABLE=${PHP_OPCACHE_ENABLE}
+# OPcache, on unless `config.opcache` is false. The build arg has its own
+# name: the base image sets ENV PHP_OPCACHE_ENABLE=0, which the legacy builder
+# and Podman expand in place of an ARG of the same name.
+ENV PHP_OPCACHE_ENABLE=${SST_PHP_OPCACHE_ENABLE}
 
 # The app, without .sst: the files the component generates there are copied
 # where they belong below, and one of them is the env file.
@@ -106,7 +108,9 @@ USER www-data
 
 ENTRYPOINT ["entrypoint.sh"]
 
-# Set stop signal to SIGQUIT for a graceful shutdown instead of S6's preferred SIGTERM (https://github.com/just-containers/s6-overlay/issues/586)
-STOPSIGNAL SIGQUIT
+# s6-overlay shuts down gracefully on SIGTERM; its SIGQUIT handler is empty,
+# so SIGQUIT would leave the container running until it is killed. Docker and
+# ECS on Fargate send the image's STOPSIGNAL.
+STOPSIGNAL SIGTERM
 
 CMD ["/init"]
