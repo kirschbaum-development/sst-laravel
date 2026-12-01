@@ -5,7 +5,7 @@ import * as path from 'path';
 import { activeProfile, configuredRegion } from '../utils/aws.js';
 import { detectRuntime, isGenericAppName, localPhpVersion, stripComments } from '../utils/project.js';
 import { ignoresCargoTarget } from '../../src/docker-ignore.js';
-import { classifyAppUrl } from '../../src/env-file-resource.js';
+import { classifyAppUrl } from '../../src/app-url.js';
 import {
   extractEnvironmentFile,
   extractSecretsConfig,

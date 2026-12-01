@@ -1,10 +1,14 @@
 import { CustomResourceOptions, Input, Output, dynamic } from '@pulumi/pulumi';
 import { loadEnvFile, parseEnvFile, toEcsEnvFileContent, toEnvFileContent } from './dotenv.js';
 import { loadDotenvyFile, toDotenvyFileContent } from './dotenvy.js';
+import { AppUrlStatus, classifyAppUrl } from './app-url.js';
+
+export { classifyAppUrl };
+export type { AppUrlStatus };
 
 // The provider runs in Pulumi's dynamic provider host, which gets it
-// serialized: everything it uses must be in this file, `./dotenv`, or
-// `./dotenvy`, and modules are imported inside the functions.
+// serialized: everything it uses must be in this file, `./dotenv`,
+// `./dotenvy`, or `./app-url`, and modules are imported inside the functions.
 
 /** Where the containers get their variables from, instead of an image file. */
 export interface EnvFileStorage {
@@ -77,11 +81,6 @@ export interface ResolvedEnvFileInputs {
   logFormat?: string;
 }
 
-/**
- * What the `APP_URL` of the environment is good for: `usable` is an
- * absolute http(s) URL of a host other than this machine.
- */
-export type AppUrlStatus = 'missing' | 'loopback' | 'usable' | 'invalid';
 
 export interface EnvFileOutputs extends ResolvedEnvFileInputs {
   /** The values that span lines, as `ssm` references to `secretArn`. */
@@ -148,48 +147,6 @@ export function isImageVariable(name: string, runtime: 'php' | 'rust' = 'php'): 
   }
 
   return IMAGE_VARIABLES.includes(name) || IMAGE_VARIABLE_PREFIXES.some((prefix) => name.startsWith(prefix));
-}
-
-/**
- * Whether an `APP_URL` can be the app's address in production. Laravel Rust
- * answers 400 to a request for any other host than `APP_URL`'s, so a
- * `localhost` URL left from development breaks every page.
- */
-export function classifyAppUrl(value: string | undefined): AppUrlStatus {
-  if (value === undefined || value.trim() === '') {
-    return 'missing';
-  }
-
-  // Laravel Rust reads the host from the value as written: `https:example.com`
-  // or a padded value would give it another host than `new URL` finds.
-  if (!/^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i.test(value)) {
-    return 'invalid';
-  }
-
-  let url: URL;
-
-  try {
-    url = new URL(value);
-  } catch {
-    return 'invalid';
-  }
-
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
-
-  // Laravel Rust would take `user@example.com` for the host.
-  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !host || url.username || url.password) {
-    return 'invalid';
-  }
-
-  const loopback = host === 'localhost'
-    || host.endsWith('.localhost')
-    || /^127\.\d+\.\d+\.\d+$/.test(host)
-    || host === '0.0.0.0'
-    || host === '[::1]'
-    || host === '[::]'
-    || /^\[::ffff:(127\.|7f)/.test(host);
-
-  return loopback ? 'loopback' : 'usable';
 }
 
 export const envFileProvider: dynamic.ResourceProvider<ResolvedEnvFileInputs, EnvFileOutputs> = {
