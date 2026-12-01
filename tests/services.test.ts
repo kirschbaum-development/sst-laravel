@@ -173,3 +173,127 @@ describe('planServices', () => {
     expect(() => plan({ config: { php }, web: {} })).not.toThrow();
   });
 });
+
+describe('planServices for Laravel Rust', () => {
+  const rust = (args: Record<string, unknown>) =>
+    planServices('App', { type: 'rust', ...args } as any, { sitePath: './app', buildPath: '/build', reverb: resolveReverbArgs(args.reverb as any, 'rust') });
+  const resolve = <T>(value: unknown) => new Promise<T>((done) => output(value).apply((resolved) => done(resolved as T)));
+
+  it('builds every service from the Rust image, with the CONTAINER_TYPE of the PHP images', () => {
+    const plans = rust({ web: {}, workers: [{ name: 'queue', queue: true }], reverb: true });
+
+    expect(plans.map(({ kind, image, containerType, buildPath }) => ({ kind, image, containerType, buildPath }))).toEqual([
+      { kind: 'web', image: 'rust', containerType: 'web', buildPath: '/build/web' },
+      { kind: 'worker', image: 'rust', containerType: 'cli', buildPath: '/build/worker-queue' },
+      { kind: 'reverb', image: 'rust', containerType: 'cli', buildPath: '/build/worker-reverb' },
+    ]);
+  });
+
+  it('runs the server in the web container, and stops the container when it exits', () => {
+    const [web] = rust({ web: {} });
+
+    expect(web.tasks).toEqual({ 'laravel-server': { command: 'exec app', stopContainerOnExit: true, timeoutKill: 25000 } });
+    expect(web.stopTimeout).toBe(30);
+    expect(web.environment).toEqual({});
+  });
+
+  it('gives a web container with a scheduler, a queue worker, or a task the longest stop budget', () => {
+    for (const web of [{ scheduler: true }, { queue: true }, { tasks: { pulse: { command: 'exec app pulse:work' } } }]) {
+      const [plan] = rust({ web });
+
+      expect(plan.stopTimeout).toBe(120);
+      expect(Object.values(plan.tasks).map((task) => task.timeoutKill)).toEqual(Object.keys(plan.tasks).map(() => 110000));
+    }
+  });
+
+  it('runs the scheduler and the queue worker with the binary', () => {
+    const [web, worker] = rust({
+      web: { scheduler: true },
+      workers: [{ name: 'queue', queue: { connection: 'sqs', queues: ['high', 'default'], concurrency: 8 }, scheduler: true }],
+    });
+
+    expect(web.tasks['laravel-scheduler']).toEqual({ command: 'exec app schedule:work', timeoutKill: 110000 });
+    expect(worker.tasks).toEqual({
+      'laravel-scheduler': { command: 'exec app schedule:work', stopContainerOnExit: true, timeoutKill: 110000 },
+      'laravel-queue': { command: 'exec app queue:work sqs --queue=high,default --concurrency=8', stopContainerOnExit: true, timeoutKill: 110000 },
+    });
+    expect(worker.stopTimeout).toBe(120);
+  });
+
+  it('lets web tasks depend on the server, but not take its name', () => {
+    expect(() => rust({ web: { tasks: { sidecar: { command: 'exec app feeds:watch', dependencies: ['laravel-server'] } } } })).not.toThrow();
+    expect(() => rust({ web: { tasks: { 'laravel-server': { command: 'x' } } } })).toThrow('web.tasks.laravel-server is the name of the process that serves HTTP');
+    // Workers have no server to depend on.
+    expect(() => rust({ workers: [{ name: 'queue', tasks: { a: { command: 'x', dependencies: ['laravel-server'] } } }] }))
+      .toThrow('workers[queue].tasks.a depends on "laravel-server"');
+    // A PHP app may still name a task laravel-server.
+    expect(() => plan({ web: { tasks: { 'laravel-server': { command: 'x' } } } })).not.toThrow();
+  });
+
+  it('checks the health of the web service at /up, keeping the rest of web.healthCheck', async () => {
+    const health = (plans: ReturnType<typeof rust>) => resolve<Record<string, unknown>>((plans[0].loadBalancer as any).health['8080/http']);
+
+    expect(await health(rust({ web: {} }))).toEqual({ path: '/up' });
+    expect(await health(rust({ web: { healthCheck: { interval: '10 seconds' } } }))).toEqual({ path: '/up', interval: '10 seconds' });
+    expect(await health(rust({ web: { healthCheck: { path: '/healthz' } } }))).toEqual({ path: '/healthz' });
+  });
+
+  it("checks Reverb's own /up, strictly", () => {
+    const [reverb] = rust({ reverb: true });
+
+    expect(reverb.tasks).toEqual({ 'laravel-reverb': { command: 'exec app reverb:start', timeoutKill: 25000 } });
+    expect((reverb.loadBalancer as any).health).toEqual({ '8080/http': { path: '/up', successCodes: '200' } });
+  });
+
+  it('runs the binary with cargo in sst dev, from the app folder', () => {
+    const plans = rust({
+      config: { rust: { binary: 'example-app' } },
+      web: {},
+      workers: [{ name: 'queue', queue: { queues: ['emails'] } }, { name: 'cron', scheduler: true }, { name: 'other' }],
+      reverb: true,
+    });
+
+    expect(plans.map(({ devCommand, devDirectory }) => ({ devCommand, devDirectory }))).toEqual([
+      { devCommand: 'cargo run --bin example-app', devDirectory: './app' },
+      { devCommand: 'cargo run --bin example-app -- queue:work --queue=emails', devDirectory: './app' },
+      { devCommand: 'cargo run --bin example-app -- schedule:work', devDirectory: './app' },
+      { devCommand: 'cargo run --bin example-app -- queue:work', devDirectory: './app' },
+      { devCommand: 'cargo run --bin example-app -- reverb:start', devDirectory: './app' },
+    ]);
+  });
+
+  it('runs the binary of an Output in sst dev too', async () => {
+    const [web, worker] = rust({ config: { rust: { binary: output('example-app') } }, web: {}, workers: [{ queue: true }] });
+
+    expect(await resolve(web.devCommand)).toBe('cargo run --bin example-app');
+    expect(await resolve(worker.devCommand)).toBe('cargo run --bin example-app -- queue:work');
+  });
+
+  it('rejects the PHP options before planning anything', () => {
+    expect(() => rust({ web: { horizon: true } })).toThrow('web.horizon only applies to PHP apps');
+    expect(() => rust({ config: { php: 8.4 }, web: {} })).toThrow('config.php only applies to PHP apps');
+  });
+});
+
+describe('the queue option of a PHP app', () => {
+  it('runs php artisan queue:work as the process s6 stops', () => {
+    const [, worker] = plan({ web: {}, workers: [{ name: 'queue', queue: { connection: 'redis', queues: ['high', 'default'] } }] });
+
+    expect(worker.tasks['laravel-queue']).toEqual({ command: 'exec php artisan queue:work redis --queue=high,default', stopContainerOnExit: true });
+  });
+
+  it('rejects concurrency, which only Laravel Rust has', () => {
+    expect(() => plan({ workers: [{ name: 'queue', queue: { concurrency: 2 } }] }))
+      .toThrow('workers[queue].queue.concurrency only applies to Laravel Rust apps');
+  });
+});
+
+describe('sst dev commands of queue workers', () => {
+  it('runs the queue worker of a PHP worker, and the first task of a Laravel Rust worker without one', () => {
+    const [, php] = plan({ web: {}, workers: [{ name: 'queue', queue: true }] });
+    const [rustWorker] = planServices('App', { type: 'rust', workers: [{ name: 'feeds', tasks: { feeds: { command: 'exec app feeds:watch' } } }] } as any, { sitePath: '.', buildPath: '/build' });
+
+    expect(php.devCommand).toBe('php ./artisan queue:work');
+    expect(rustWorker.devCommand).toBe('cargo run -- feeds:watch');
+  });
+});

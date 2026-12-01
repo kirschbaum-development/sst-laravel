@@ -21,7 +21,12 @@ vi.mock('./pkg/@kirschbaum-development/sst-laravel/src/env-file-resource', async
 
   class EnvFile extends CustomResource {
     constructor(name: string, args: Record<string, unknown>, opts: pulumi.CustomResourceOptions) {
-      super('pulumi-nodejs:dynamic:Resource', `${name}.sst.aws.EnvFile`, { ...args, ssm: undefined, ignoredVariables: undefined }, opts);
+      super('pulumi-nodejs:dynamic:Resource', `${name}.sst.aws.EnvFile`, {
+        ...args,
+        ssm: undefined,
+        ignoredVariables: undefined,
+        ...(args.runtime ? { publicVariables: undefined, appUrlStatus: undefined } : {}),
+      }, opts);
     }
   }
 
@@ -62,6 +67,7 @@ interface Recorded {
 
 const resources = new Map<string, Recorded>();
 let full: any;
+let rustApp: any;
 
 const vpc = {
   id: 'vpc-1',
@@ -127,12 +133,18 @@ beforeAll(async () => {
       const uploaded = args.type === 'pulumi-nodejs:dynamic:Resource' && args.inputs.storage
         ? { ssm: { MULTILINE_KEY: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1' } }
         : {};
+      // A Laravel Rust app's env file: its public variables, and the
+      // `APP_URL=http://localhost:8000` of a new app's .env.
+      const rust = args.type === 'pulumi-nodejs:dynamic:Resource' && args.inputs.runtime === 'rust'
+        ? { publicVariables: { VITE_FROM_FILE: 'file', VITE_FROM_VARS: 'file-loses' }, appUrlStatus: 'loopback' }
+        : {};
 
       return {
         id: `${args.name}-id`,
         state: {
           ...args.inputs,
           ...uploaded,
+          ...rust,
           arn: `arn:aws:mock:us-east-1:123456789012:${args.name}`,
           name: args.inputs.name ?? args.name,
           dnsName: `${args.name}.elb.amazonaws.com`,
@@ -274,6 +286,49 @@ beforeAll(async () => {
       }],
     });
 
+    // A Laravel Rust app without a domain: the load balancer's URL replaces
+    // the env file's localhost APP_URL. A PlanetScale Postgres database, the
+    // scheduler on web, a queue worker, and VITE_* values in the env file
+    // and in vars.
+    fs.writeFileSync(path.join(ROOT, '.env.rust'), 'APP_KEY=base64:test\nAPP_URL=http://localhost:8000\nVITE_FROM_FILE=file\n');
+    rustApp = new LaravelService('RustApp', {
+      type: 'rust',
+      vpc,
+      link: [
+        new sst.Linkable('RustAppDatabase', {
+          properties: { provider: 'planetscale', engine: 'postgres', host: 'db.example.com', database: 'app', username: 'app', password: 'p@ss#word/1' },
+        }),
+      ],
+      config: {
+        rust: { binary: 'example-app', version: '1.100' },
+        buildCommands: ['true'],
+        environment: { file: '.env.rust', vars: { VITE_FROM_VARS: 'vars' } },
+      },
+      web: { scheduler: true, healthCheck: { interval: '10 seconds' } },
+      workers: [{ name: 'queue', queue: { connection: 'sqs', queues: ['high', 'default'], concurrency: 4 } }],
+    });
+
+    // A Laravel Rust app with a linked database and no environment config,
+    // whose domain is in advanced.loadBalancer.
+    new LaravelService('RustLinked', {
+      type: 'rust',
+      vpc,
+      link: [new sst.Linkable('RustLinkedDatabase', {
+        properties: { provider: 'planetscale', host: 'db.example.com', database: 'app', username: 'app', password: 'secret' },
+      })],
+      web: {
+        advanced: {
+          loadBalancer: {
+            domain: { name: 'adv.example.com', dns: false, cert },
+            ports: [{ listen: '80/http', forward: '8080/http' }, { listen: '443/https', forward: '8080/http' }],
+          },
+        },
+      },
+    });
+
+    // A Laravel Rust app with a domain, without an env file or links.
+    new LaravelService('RustSite', { type: 'rust', vpc, web: { domain: { name: 'rust.example.com', dns: false, cert } } });
+
     // The ECS events of a cluster that LaravelService didn't create.
     new EcsEventRecorder('TasksEvents', { cluster: new sst.aws.Cluster('Tasks', { vpc }) });
 
@@ -343,7 +398,7 @@ function buildArgs(image: string): Record<string, string> {
   return find('docker-build:index:Image', image).inputs.buildArgs as Record<string, string>;
 }
 
-describe.each(['Full', 'Vault', 'Mini', 'Net', 'Custom'])('%s resources', (scenario) => {
+describe.each(['Full', 'Vault', 'Mini', 'Net', 'Custom', 'RustApp', 'RustSite', 'RustLinked'])('%s resources', (scenario) => {
   it('match the snapshot', async () => {
     await expect(snapshot(scenario)).toMatchFileSnapshot(
       path.join(SNAPSHOTS, `${scenario.toLowerCase()}.json`),
@@ -493,6 +548,116 @@ describe('deployed configuration', () => {
     expect(remoteEnv.aliases).toEqual([
       JSON.stringify({ name: 'Vault-RemoteEnv.sst.aws.RemoteEnvFile' }),
       JSON.stringify({ name: 'Vault-RemoteEnv.sst.aws.RemoteEnvFile', parent: 'root stack' }),
+    ]);
+  });
+});
+
+function containerDefinition(taskDefinition: string): Record<string, any> {
+  const definitions = normalize(find('aws:ecs/taskDefinition:TaskDefinition', taskDefinition).inputs.containerDefinitions) as any;
+  return (definitions.secret ?? definitions)[0];
+}
+
+describe('Laravel Rust', () => {
+  it('builds every service from Dockerfile.rust, without PHP build args', () => {
+    for (const [image, containerType] of [['RustApp-WebImageRustApp-Web', 'web'], ['RustApp-queueImageRustApp-queue', 'cli']]) {
+      const inputs = find('docker-build:index:Image', image).inputs as any;
+
+      expect(inputs.dockerfile.location).toMatch(/Dockerfile\.rust$/);
+      expect(inputs.target).toBe('deploy');
+      expect(buildArgs(image)).toMatchObject({
+        RUST_VERSION: '1.100',
+        NODE_VERSION: '24',
+        BINARY: 'example-app',
+        ASSETS_MODE: 'auto',
+        CONTAINER_TYPE: containerType,
+        BUILD_COMMANDS: "/bin/sh -c 'true'",
+      });
+      expect(Object.keys(buildArgs(image)).filter((key) => key.includes('PHP'))).toEqual([]);
+    }
+  });
+
+  it('gives the frontend build the VITE_* variables, with vars over the env file', () => {
+    expect(JSON.parse(buildArgs('RustApp-WebImageRustApp-Web').SST_VITE_ENV)).toEqual({ VITE_FROM_FILE: 'file', VITE_FROM_VARS: 'vars' });
+    expect(buildArgs('RustSite-WebImageRustSite-Web').SST_VITE_ENV).toBe('{}');
+  });
+
+  it('sets APP_URL to the web URL when the environment has none that works, on every service', () => {
+    const url = 'http://RustApp-WebLoadBalancer.elb.amazonaws.com';
+
+    expect(containerEnvironment('RustApp-WebTask').APP_URL).toBe(url);
+    expect(containerEnvironment('RustApp-queueTask').APP_URL).toBe(url);
+    expect(containerEnvironment('RustSite-WebTask').APP_URL).toBe('https://rust.example.com');
+  });
+
+  it('gives a container with a queue worker or the scheduler the longest stop timeout', () => {
+    expect(containerDefinition('RustApp-WebTask').stopTimeout).toBe(120);
+    expect(containerDefinition('RustApp-queueTask').stopTimeout).toBe(120);
+    expect(containerDefinition('RustSite-WebTask').stopTimeout).toBe(30);
+    // s6-overlay is PID 1, as in the PHP images.
+    expect(containerDefinition('RustSite-WebTask').linuxParameters).toEqual({ initProcessEnabled: false });
+  });
+
+  it('checks the health of the web service at /up, with the rest of its health check', () => {
+    const groups = [...resources.values()].filter((resource) => resource.type === 'aws:lb/targetGroup:TargetGroup');
+    const health = (prefix: string) => groups.find((group) => group.name.startsWith(prefix))!.inputs.healthCheck as any;
+
+    expect(health('RustApp-Web')).toMatchObject({ path: '/up', interval: 10 });
+    expect(health('RustSite-Web')).toMatchObject({ path: '/up' });
+  });
+
+  it('reads the env file the way Laravel Rust does, with its linked resources and JSON logs', () => {
+    const envFile = find('pulumi-nodejs:dynamic:Resource', 'RustApp-EnvFile.sst.aws.EnvFile');
+    const normalized = normalize(envFile.inputs.linkedEnvironment) as any;
+    const linked = normalized.secret ?? normalized;
+
+    expect(envFile.inputs).toMatchObject({ runtime: 'rust', logFormat: 'json', autoInject: true });
+    expect(linked.DB_CONNECTION).toBe('postgres');
+    expect(linked.DATABASE_URL).toBe('postgres://app:p%40ss%23word%2F1@db.example.com:5432/app?sslmode=verify-full&sslrootcert=%2Fetc%2Fssl%2Fcerts%2Fca-certificates.crt');
+    // Without an env file, the containers get LOG_FORMAT themselves.
+    expect(containerEnvironment('RustSite-WebTask')).toMatchObject({ LOG_FORMAT: 'json' });
+    expect(containerEnvironment('RustSite-WebTask')).not.toHaveProperty('LOG_STDERR_FORMATTER');
+  });
+
+  // The component writes its build files next to the platform it runs from.
+  const buildFile = (file: string) => fs.readFileSync(path.join(ROOT, 'pkg/@kirschbaum-development/laravel/RustApp', file), 'utf8');
+
+  it('writes the queue worker and the shutdown budget into the s6 services', () => {
+    expect(buildFile('worker-queue/etc/s6-overlay/s6-rc.d/laravel-queue/script')).toContain('exec app queue:work sqs --queue=high,default --concurrency=4');
+    expect(buildFile('web/etc/s6-overlay/s6-rc.d/laravel-server/timeout-kill')).toBe('110000\n');
+  });
+
+  it('passes the SST-selected provider Check RPC with the Laravel Rust image inputs', async () => {
+    for (const name of ['RustApp-WebImageRustApp-Web', 'RustApp-queueImageRustApp-queue']) {
+      const { context, dockerfile, buildArgs, target, platforms } = find('docker-build:index:Image', name).inputs;
+      expect(await checkImageInputs({ context, dockerfile, buildArgs, target, platforms, push: false })).toEqual([]);
+    }
+  });
+
+  it('uploads the linked resources of an app without an env file, and takes the URL of advanced.loadBalancer', () => {
+    const envFile = find('pulumi-nodejs:dynamic:Resource', 'RustLinked-EnvFile.sst.aws.EnvFile');
+    const definition = containerDefinition('RustLinked-WebTask');
+
+    expect(envFile.inputs).not.toHaveProperty('sourcePath');
+    expect(envFile.inputs).not.toHaveProperty('appUrl');
+    expect(envFile.inputs).toMatchObject({ fingerprint: 'none', runtime: 'rust', logFormat: 'json' });
+    expect(definition.environmentFiles).toHaveLength(1);
+    expect(containerEnvironment('RustLinked-WebTask').APP_URL).toBe('https://adv.example.com');
+    // LOG_FORMAT is in the uploaded file then, not on the container.
+    expect(containerEnvironment('RustLinked-WebTask')).not.toHaveProperty('LOG_FORMAT');
+  });
+
+  it('writes the .env of the containers without PHP', () => {
+    expect(buildFile('deploy/45-sst-laravel-env.sh')).toContain('awk');
+    expect(buildFile('deploy/45-sst-laravel-env.sh')).not.toMatch(/\bphp\b/);
+  });
+
+  it('lists the Laravel Rust services for deploy verification', async () => {
+    const component = (await import('./pkg/@kirschbaum-development/sst-laravel/laravel-sst.js')).LaravelService;
+    expect(component).toBeDefined();
+    const deployment = await new Promise<any>((resolve) => pulumi.output(rustApp.deployment).apply(resolve));
+    expect(deployment.services.map((service: any) => service.taskDefinition)).toEqual([
+      'arn:aws:mock:us-east-1:123456789012:RustApp-WebTask',
+      'arn:aws:mock:us-east-1:123456789012:RustApp-queueTask',
     ]);
   });
 });

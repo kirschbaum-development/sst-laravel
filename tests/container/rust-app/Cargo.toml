@@ -1,0 +1,9 @@
+[package]
+name = "stub-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# A stand-in for a Laravel Rust app's binary, without dependencies, so the
+# container tests build it in seconds. See src/main.rs.
+[dependencies]

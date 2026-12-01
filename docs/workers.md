@@ -17,6 +17,23 @@ const app = new LaravelService('MyLaravelApp', {
 });
 ```
 
+## Running a queue worker
+
+`queue` runs `php artisan queue:work`, or `app queue:work` in a [Laravel Rust](rust.md) app. `true` works the app's default connection and queue; pass the connection and the queues to work, in priority order:
+
+```js
+const app = new LaravelService('MyLaravelApp', {
+  workers: [
+    {
+      name: 'queue',
+      queue: { connection: 'sqs', queues: ['high', 'default'] },
+    },
+  ],
+});
+```
+
+When the queue worker exits, the container stops, so ECS replaces it, as with Horizon. In a Laravel Rust app, `concurrency` runs several jobs at once in one worker.
+
 ## Running Laravel Horizon
 
 ```js
@@ -67,12 +84,12 @@ tasks: {
 
 ## When a process exits
 
-- In workers, when Horizon or the scheduler exits, the container stops with the process's exit code, so ECS replaces the task. A deploy whose new Horizon or scheduler keeps exiting therefore fails and is rolled back, instead of looking healthy while the process restarts over and over.
+- In workers, when Horizon, the scheduler, or the queue worker exits, the container stops with the process's exit code, so ECS replaces the task. A deploy whose new Horizon or scheduler keeps exiting therefore fails and is rolled back, instead of looking healthy while the process restarts over and over.
 - Custom `tasks`, Reverb, and every process in the web container are restarted in place by s6, so a crash never interrupts HTTP traffic.
 
 ## Background processes in the web container
 
-For smaller applications, you can run Horizon, the scheduler, or any custom long-running command inside the web container instead of paying for a dedicated worker service. The `web` block accepts the same `horizon`, `scheduler`, and `tasks` options as `workers[]`:
+For smaller applications, you can run Horizon, the scheduler, a queue worker, or any custom long-running command inside the web container instead of paying for a dedicated worker service. The `web` block accepts the same `horizon`, `scheduler`, `queue`, and `tasks` options as `workers[]`:
 
 ```js
 const app = new LaravelService('MyLaravelApp', {

@@ -7,7 +7,7 @@ import { isInteractive } from '../utils/cli.js';
 import { getTemplatePath, getPackageRoot } from '../utils/sst-config.js';
 import { resolveBin, runProcess } from '../utils/process.js';
 import { installSkill } from '../utils/skill.js';
-import { ensureGitIgnore, resolveAppName, resolvePhpVersion } from '../utils/project.js';
+import { detectRuntime, ensureGitIgnore, resolveAppName, resolvePhpVersion } from '../utils/project.js';
 
 const PACKAGE_NAME = '@kirschbaum-development/sst-laravel';
 
@@ -142,31 +142,37 @@ export const initCommand = new Command('init')
         sstInstallProcess.on('error', reject);
       });
 
-      const runTemplatePath = getTemplatePath('sst.config.run.template');
+      const rust = detectRuntime(cwd) === 'rust';
+      const runTemplatePath = getTemplatePath(rust ? 'sst.config.run.rust.template' : 'sst.config.run.template');
 
       if (!fs.existsSync(runTemplatePath)) {
         console.error('Error: Run template file not found.');
         process.exit(1);
       }
 
-      // The image copies the local vendor folder, so it needs the PHP it was installed with.
-      const phpVersion = resolvePhpVersion();
-      const runTemplateContent = fs
-        .readFileSync(runTemplatePath, 'utf-8')
-        .replace('php: 8.4,', `php: ${phpVersion},`);
-      console.log(`Containers will run PHP ${phpVersion}.`);
+      let runTemplateContent = fs.readFileSync(runTemplatePath, 'utf-8');
+
+      if (rust) {
+        console.log('Found a Laravel Rust app: the containers build and run its binary.');
+      } else {
+        // The image copies the local vendor folder, so it needs the PHP it was installed with.
+        const phpVersion = resolvePhpVersion();
+        runTemplateContent = runTemplateContent.replace('php: 8.4,', `php: ${phpVersion},`);
+        console.log(`Containers will run PHP ${phpVersion}.`);
+      }
 
       let finalConfig = fs.readFileSync(targetPath, 'utf-8');
       finalConfig = finalConfig.replace('  async run() {\n  },', `  async run() {\n${runTemplateContent}\n  },`);
 
       fs.writeFileSync(targetPath, finalConfig, 'utf-8');
 
-      const ignored = ensureGitIgnore(cwd, ['.sst']);
+      // A new Laravel Rust app ignores .env but not the stage files (.env.dev).
+      const ignored = ensureGitIgnore(cwd, rust ? ['.sst', '.env.*', '!.env.example'] : ['.sst']);
       if (ignored.length > 0) {
         console.log(`Added ${ignored.join(', ')} to .gitignore`);
       }
 
-      const deployTemplatePath = getTemplatePath('deploy.template');
+      const deployTemplatePath = getTemplatePath(rust ? 'deploy.rust.template' : 'deploy.template');
 
       if (fs.existsSync(deployTemplatePath)) {
         const infraDir = path.join(cwd, 'infra');

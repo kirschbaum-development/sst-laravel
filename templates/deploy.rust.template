@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# This script runs when a container starts, before the app.
+# Add your deployment commands here.
+# CONTAINER_TYPE is "web" for the web service, "cli" for workers and Reverb.
+#
+# Every web container runs it, and Laravel Rust's migrate takes no lock:
+# two containers that start together can run the same migration at once.
+# It's only safe while web runs one container (no scaling, or max 1).
+# Before scaling out, run migrations once instead, with
+# `npx sst-laravel command:run migrate --force --stage <stage>`.
+
+# Exit on error
+set -e
+
+cd "$APP_BASE_DIR"
+
+if [ "$CONTAINER_TYPE" = "web" ]; then
+    echo "🚀 Running the migrations..."
+    app migrate --force
+else
+    echo "👉 Skipping the migrations: this is not the web container"
+fi

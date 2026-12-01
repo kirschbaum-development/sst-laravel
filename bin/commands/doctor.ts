@@ -3,7 +3,9 @@ import { execSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { activeProfile, configuredRegion } from '../utils/aws.js';
-import { isGenericAppName, localPhpVersion } from '../utils/project.js';
+import { detectRuntime, isGenericAppName, localPhpVersion, stripComments } from '../utils/project.js';
+import { ignoresCargoTarget } from '../../src/docker-ignore.js';
+import { classifyAppUrl } from '../../src/env-file-resource.js';
 import {
   extractEnvironmentFile,
   extractSecretsConfig,
@@ -13,7 +15,7 @@ import {
 
 type CheckStatus = 'ok' | 'warn' | 'fix';
 
-interface CheckResult {
+export interface CheckResult {
   label: string;
   status: CheckStatus;
   detail: string;
@@ -100,6 +102,75 @@ function newestMtime(dir: string, budget = { files: 5000 }): number {
   return newest;
 }
 
+/**
+ * A warning when a Laravel Rust app's env file has no APP_URL that works in
+ * production. It says what the value is, never the value, which may hold a
+ * token.
+ */
+export function rustAppUrlCheck(content: string, source: string): CheckResult | null {
+  const status = classifyAppUrl(envValue(content, 'APP_URL') ?? undefined);
+
+  if (status === 'usable') {
+    return null;
+  }
+
+  return {
+    label: `APP_URL (${source})`,
+    status: 'warn',
+    detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — Laravel Rust answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, but set it to the app's public URL`,
+  };
+}
+
+/**
+ * Whether the app answers the load balancer's health check: the route
+ * src/app.rs registers (`.health("/up")`) against the path sst.config.ts
+ * checks (`/up`, or `healthCheck: { path }`). Only a warning: the route
+ * may be registered elsewhere.
+ */
+export function rustHealthRouteCheck(appRs: string, sstConfig: string): CheckResult {
+  const route = appRs.match(/\.health\(\s*"([^"]*)"/)?.[1];
+  const checked = stripComments(sstConfig).match(/healthCheck\s*:\s*\{[^}]*\bpath\s*:\s*["']([^"']+)["']/)?.[1] ?? '/up';
+
+  if (route === checked) {
+    return { label: 'Health route', status: 'ok', detail: `${route} is registered (the load balancer checks it)` };
+  }
+
+  return {
+    label: 'Health route',
+    status: 'warn',
+    detail: route === undefined
+      ? `no \`.health("${checked}")\` in src/app.rs — the load balancer checks ${checked}; unless the app registers it elsewhere, add it to the routing or the web containers fail their health check`
+      : `the app answers health checks at ${route}, the load balancer checks ${checked} — set \`web.healthCheck: { path: "${route}" }\` in sst.config.ts`,
+  };
+}
+
+/** What a Laravel Rust app needs to build in the image. */
+export function rustAppChecks(cwd: string): CheckResult[] {
+  const results: CheckResult[] = [];
+
+  results.push({
+    label: 'Cargo.lock',
+    status: fs.existsSync(path.join(cwd, 'Cargo.lock')) ? 'ok' : 'warn',
+    detail: fs.existsSync(path.join(cwd, 'Cargo.lock'))
+      ? 'present (the image builds with --locked)'
+      : 'missing — run `cargo generate-lockfile` and commit it, or each build may pick newer crate versions',
+  });
+
+  const dockerIgnore = readFileIfExists(path.join(cwd, '.dockerignore'));
+  if (dockerIgnore !== null) {
+    const ignoresTarget = ignoresCargoTarget(dockerIgnore);
+    results.push({
+      label: '.dockerignore',
+      status: ignoresTarget ? 'ok' : 'fix',
+      detail: ignoresTarget
+        ? 'leaves out target/'
+        : "doesn't leave out target/ — add a `target` line, or every build sends Cargo's build output to Docker",
+    });
+  }
+
+  return results;
+}
+
 export const doctorCommand = new Command('doctor')
   .description('Check that this machine and Laravel app are ready to deploy with SST Laravel')
   .option('-s, --stage <stage>', 'Stage whose environment file to check', 'dev')
@@ -107,14 +178,25 @@ export const doctorCommand = new Command('doctor')
     const cwd = process.cwd();
     const results: CheckResult[] = [];
     const stage = options.stage;
+    const rust = detectRuntime(cwd) === 'rust';
 
     // Tools
-    const phpVersion = runCommand('php --version');
-    results.push({
-      label: 'PHP',
-      status: phpVersion !== null ? 'ok' : 'fix',
-      detail: phpVersion ? phpVersion.split('\n')[0] : 'not found — install PHP to run artisan commands',
-    });
+    if (rust) {
+      // The image builds the binary; cargo is for `sst dev` and the app's own commands.
+      const cargoVersion = runCommand('cargo --version');
+      results.push({
+        label: 'Cargo',
+        status: cargoVersion !== null ? 'ok' : 'warn',
+        detail: cargoVersion ?? 'not found — the deploy builds the app in the image, but `sst dev` and `laravel` commands need Rust (https://rustup.rs)',
+      });
+    } else {
+      const phpVersion = runCommand('php --version');
+      results.push({
+        label: 'PHP',
+        status: phpVersion !== null ? 'ok' : 'fix',
+        detail: phpVersion ? phpVersion.split('\n')[0] : 'not found — install PHP to run artisan commands',
+      });
+    }
 
     const nodeVersion = runCommand('node --version');
     results.push({
@@ -177,13 +259,17 @@ export const doctorCommand = new Command('doctor')
     });
 
     // Laravel app
-    const composer = readFileIfExists(path.join(cwd, 'composer.json'));
-    const isLaravel = composer !== null && composer.includes('laravel/framework');
-    results.push({
-      label: 'Laravel app',
-      status: isLaravel ? 'ok' : 'fix',
-      detail: isLaravel ? 'laravel/framework found in composer.json' : 'no laravel/framework in composer.json — run this in your Laravel folder',
-    });
+    if (rust) {
+      results.push({ label: 'Laravel Rust app', status: 'ok', detail: 'laravel-rust found in Cargo.toml' });
+    } else {
+      const composer = readFileIfExists(path.join(cwd, 'composer.json'));
+      const isLaravel = composer !== null && composer.includes('laravel/framework');
+      results.push({
+        label: 'Laravel app',
+        status: isLaravel ? 'ok' : 'fix',
+        detail: isLaravel ? 'laravel/framework found in composer.json' : 'no laravel/framework in composer.json — run this in your Laravel folder',
+      });
+    }
 
     // sst.config.ts imports the package, and `npx sst-laravel` only runs this
     // CLI once it is installed in the project.
@@ -198,17 +284,24 @@ export const doctorCommand = new Command('doctor')
         : 'not installed — run `npm install @kirschbaum-development/sst-laravel --save`',
     });
 
-    // The image copies the local vendor folder and built assets as they are.
-    const vendorInstalled = fs.existsSync(path.join(cwd, 'vendor', 'autoload.php'));
-    results.push({
-      label: 'Composer dependencies',
-      status: vendorInstalled ? 'ok' : 'fix',
-      detail: vendorInstalled
-        ? 'vendor/ is installed (the image copies it as it is)'
-        : 'vendor/ is missing — run `composer install`; the image copies the local vendor folder',
-    });
+    if (rust) {
+      results.push(...rustAppChecks(cwd));
+    }
 
-    const usesVite = fs.readdirSync(cwd).some((name) => /^vite\.config\.(js|ts|mjs|cjs|mts)$/.test(name));
+    // The PHP image copies the local vendor folder and built assets as they are.
+    if (!rust) {
+      const vendorInstalled = fs.existsSync(path.join(cwd, 'vendor', 'autoload.php'));
+      results.push({
+        label: 'Composer dependencies',
+        status: vendorInstalled ? 'ok' : 'fix',
+        detail: vendorInstalled
+          ? 'vendor/ is installed (the image copies it as it is)'
+          : 'vendor/ is missing — run `composer install`; the image copies the local vendor folder',
+      });
+    }
+
+    // A Laravel Rust image builds the frontend itself.
+    const usesVite = !rust && fs.readdirSync(cwd).some((name) => /^vite\.config\.(js|ts|mjs|cjs|mts)$/.test(name));
     if (usesVite) {
       const manifest = path.join(cwd, 'public', 'build', 'manifest.json');
       if (!fs.existsSync(manifest)) {
@@ -254,7 +347,7 @@ export const doctorCommand = new Command('doctor')
       // The image copies the local vendor folder, whose platform check
       // expects the PHP it was installed with.
       const configuredPhp = fs.readFileSync(configPath, 'utf-8').match(/\bphp\s*:\s*['"]?(\d+\.\d+)/)?.[1];
-      const localPhp = localPhpVersion();
+      const localPhp = rust ? null : localPhpVersion();
       if (configuredPhp && localPhp && configuredPhp !== localPhp) {
         results.push({
           label: 'PHP version',
@@ -318,8 +411,15 @@ export const doctorCommand = new Command('doctor')
           results.push({
             label: `APP_KEY (${driverSource})`,
             status: 'fix',
-            detail: `empty — run \`php artisan key:generate --env=${stage}\``,
+            detail: rust
+              ? `empty — run \`laravel key:generate --show\` and set APP_KEY in ${driverSource}`
+              : `empty — run \`php artisan key:generate --env=${stage}\``,
           });
+        }
+
+        const appUrlCheck = rust ? rustAppUrlCheck(driverContent, driverSource) : null;
+        if (appUrlCheck) {
+          results.push(appUrlCheck);
         }
       }
     } else {
@@ -327,7 +427,21 @@ export const doctorCommand = new Command('doctor')
     }
 
     // Trusted proxies (needed behind the load balancer)
-    const bootstrapApp = readFileIfExists(path.join(cwd, 'bootstrap', 'app.php'));
+    const appRs = rust ? readFileIfExists(path.join(cwd, 'src', 'app.rs')) : null;
+    if (appRs !== null) {
+      results.push(rustHealthRouteCheck(appRs, configPath ? fs.readFileSync(configPath, 'utf-8') : ''));
+
+      const trustsProxies = appRs.includes('trust_proxies');
+      results.push({
+        label: 'Trusted proxies',
+        status: trustsProxies ? 'ok' : 'warn',
+        detail: trustsProxies
+          ? 'trust_proxies is configured (needed behind the load balancer)'
+          : 'missing — add `middleware.trust_proxies(["10.0.0.0/8"])` in src/app.rs (the VPC\'s range), or request.ip() is the load balancer and generated URLs use http',
+      });
+    }
+
+    const bootstrapApp = rust ? null : readFileIfExists(path.join(cwd, 'bootstrap', 'app.php'));
     if (bootstrapApp) {
       const trustsProxies = bootstrapApp.includes('trustProxies');
       results.push({

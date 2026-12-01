@@ -1,0 +1,1154 @@
+[
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustApp-queueAutoScalingCpuPolicy",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "name": "app-dev-RustAppqueueAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustApp-queueAutoScalingMemoryPolicy",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "name": "app-dev-RustAppqueueAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustApp-WebAutoScalingCpuPolicy",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "name": "app-dev-RustAppWebAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustApp-WebAutoScalingMemoryPolicy",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "name": "app-dev-RustAppWebAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "RustApp-queueAutoScalingTarget",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "RustApp-WebAutoScalingTarget",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-RustAppClusterCluster-<random>/RustApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustApp-EcsEventsServiceEvents",
+    "parent": "RustApp",
+    "inputs": {
+      "description": "Sends the ECS events of the RustApp cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail-type": [
+          "ECS Deployment State Change",
+          "ECS Service Action"
+        ],
+        "resources": [
+          {
+            "prefix": "arn:aws:mock:us-east-1:123456789012:RustApp-ClusterCluster/"
+          }
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustAppEcsEventsServiceEvents-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustApp-EcsEventsStoppedTasks",
+    "parent": "RustApp",
+    "inputs": {
+      "description": "Sends the ECS events of the RustApp cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail": {
+          "clusterArn": [
+            "arn:aws:mock:us-east-1:123456789012:RustApp-ClusterCluster"
+          ],
+          "lastStatus": [
+            "STOPPED"
+          ]
+        },
+        "detail-type": [
+          "ECS Task State Change"
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustAppEcsEventsStoppedTasks-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustApp-EcsEventsServiceEventsTarget",
+    "parent": "RustApp",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEventsRecorder",
+      "rule": "app-dev-RustAppEcsEventsServiceEvents-<random>",
+      "targetId": "app-dev-RustAppEcsEventsServiceEventsTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustApp-EcsEventsStoppedTasksTarget",
+    "parent": "RustApp",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEventsRecorder",
+      "rule": "app-dev-RustAppEcsEventsStoppedTasks-<random>",
+      "targetId": "app-dev-RustAppEcsEventsStoppedTasksTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustApp-EcsEvents",
+    "parent": "RustApp",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/sst-laravel/ecs-events",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustApp-queueLogGroupRustApp-queue",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/app-dev-RustAppqueue-<random>/RustApp-queue",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustApp-WebLogGroupRustApp-Web",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/app-dev-RustAppWeb-<random>/RustApp-Web",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:ec2/securityGroup:SecurityGroup",
+    "name": "RustApp-WebLoadBalancerSecurityGroup",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "description": "Managed by SST",
+      "egress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "fromPort": 0,
+          "protocol": "-1",
+          "toPort": 0
+        }
+      ],
+      "ingress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 80,
+          "protocol": "tcp",
+          "toPort": 80
+        }
+      ],
+      "tags": {
+        "Name": "app-dev-RustAppWebLoadBalancerSecurityGroup"
+      },
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:ecs/cluster:Cluster",
+    "name": "RustApp-ClusterCluster",
+    "parent": "RustApp-Cluster",
+    "inputs": {
+      "name": "app-dev-RustAppClusterCluster-<random>",
+      "tags": {
+        "sst:ref:version": "2.0"
+      }
+    }
+  },
+  {
+    "type": "aws:ecs/clusterCapacityProviders:ClusterCapacityProviders",
+    "name": "RustApp-ClusterCapacityProviders",
+    "parent": "RustApp-Cluster",
+    "inputs": {
+      "capacityProviders": [
+        "FARGATE",
+        "FARGATE_SPOT"
+      ],
+      "clusterName": "app-dev-RustAppClusterCluster-<random>"
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "RustApp-queueService",
+    "parent": "RustApp-queue",
+    "dependsOn": [
+      "RustApp-EnvFile.sst.aws.EnvFile",
+      "RustApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:RustApp-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [],
+      "name": "RustApp-queue",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:RustApp-queueCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:RustApp-queueTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "RustApp-WebService",
+    "parent": "RustApp-Web",
+    "dependsOn": [
+      "RustApp-EnvFile.sst.aws.EnvFile",
+      "RustApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:RustApp-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [
+        {
+          "containerName": "RustApp-Web",
+          "containerPort": 8080,
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebTargetRustApp-WebHTTP8080"
+        }
+      ],
+      "name": "RustApp-Web",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:RustApp-WebTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "RustApp-queueTask",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "VITE_FROM_VARS",
+                "value": "vars"
+              },
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "queue"
+              },
+              {
+                "name": "SST_RESOURCE_RustAppDatabase",
+                "value": {
+                  "database": "app",
+                  "engine": "postgres",
+                  "host": "db.example.com",
+                  "password": "p@ss#word/1",
+                  "provider": "planetscale",
+                  "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+                  "username": "app"
+                }
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "http://RustApp-WebLoadBalancer.elb.amazonaws.com"
+              }
+            ],
+            "environmentFiles": [
+              {
+                "type": "s3",
+                "value": "arn:aws:s3:::app-dev-rustappenvfiles-<random>/env/<hash>.env"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/app-dev-RustAppqueue-<random>/RustApp-queue",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "RustApp-queue",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [
+              {
+                "name": "MULTILINE_KEY",
+                "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1"
+              }
+            ],
+            "stopTimeout": 120
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:RustApp-queueExecutionRole",
+      "family": "app-dev-RustAppClusterCluster-<random>-RustApp-queue",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:RustApp-queueTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "RustApp-WebTask",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "VITE_FROM_VARS",
+                "value": "vars"
+              },
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "web"
+              },
+              {
+                "name": "SST_RESOURCE_RustAppDatabase",
+                "value": {
+                  "database": "app",
+                  "engine": "postgres",
+                  "host": "db.example.com",
+                  "password": "p@ss#word/1",
+                  "provider": "planetscale",
+                  "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+                  "username": "app"
+                }
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "http://RustApp-WebLoadBalancer.elb.amazonaws.com"
+              }
+            ],
+            "environmentFiles": [
+              {
+                "type": "s3",
+                "value": "arn:aws:s3:::app-dev-rustappenvfiles-<random>/env/<hash>.env"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/app-dev-RustAppWeb-<random>/RustApp-Web",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "RustApp-Web",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [
+              {
+                "name": "MULTILINE_KEY",
+                "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1"
+              }
+            ],
+            "stopTimeout": 120
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebExecutionRole",
+      "family": "app-dev-RustAppClusterCluster-<random>-RustApp-Web",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:iam/policy:Policy",
+    "name": "RustApp-EnvRead",
+    "parent": "RustApp",
+    "inputs": {
+      "description": "Reads the environment of the RustApp Laravel services (sst-laravel).",
+      "policy": {
+        "Statement": [
+          {
+            "Action": "s3:GetObject",
+            "Effect": "Allow",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:RustApp-EnvFiles/env/*",
+            "Sid": "ReadEnvFiles"
+          },
+          {
+            "Action": "secretsmanager:GetSecretValue",
+            "Effect": "Allow",
+            "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:/app/dev/sst-laravel/RustApp/multiline-env/*",
+            "Sid": "ReadMultilineValues"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustApp-EcsEventsRole",
+    "parent": "RustApp",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "description": "Records the ECS events of the RustApp cluster (sst-laravel).",
+      "inlinePolicies": [
+        {
+          "name": "logs",
+          "policy": {
+            "Statement": [
+              {
+                "Action": [
+                  "logs:CreateLogStream",
+                  "logs:PutLogEvents"
+                ],
+                "Effect": "Allow",
+                "Resource": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEvents:*"
+              }
+            ],
+            "Version": "2012-10-17"
+          }
+        }
+      ],
+      "name": "app-dev-RustAppEcsEventsRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustApp-queueExecutionRole",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:aws:mock:us-east-1:123456789012:RustApp-EnvRead"
+      ],
+      "name": "app-dev-RustAppqueueExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustApp-queueTaskRole",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-RustAppqueueTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustApp-WebExecutionRole",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:aws:mock:us-east-1:123456789012:RustApp-EnvRead"
+      ],
+      "name": "app-dev-RustAppWebExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustApp-WebTaskRole",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-RustAppWebTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:lambda/function:Function",
+    "name": "RustApp-EcsEventsRecorder",
+    "parent": "RustApp",
+    "dependsOn": [
+      "RustApp-EcsEvents"
+    ],
+    "inputs": {
+      "architectures": [
+        "arm64"
+      ],
+      "code": {
+        "__pulumiArchive": true,
+        "assets": {}
+      },
+      "description": "Records the ECS events of the RustApp cluster in CloudWatch Logs (sst-laravel).",
+      "handler": "index.handler",
+      "loggingConfig": {
+        "applicationLogLevel": "INFO",
+        "logFormat": "JSON",
+        "logGroup": "/sst/cluster/app-dev-RustAppClusterCluster-<random>/sst-laravel/ecs-events",
+        "systemLogLevel": "WARN"
+      },
+      "memorySize": 128,
+      "name": "app-dev-RustAppEcsEventsRecorder-<random>",
+      "role": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEventsRole",
+      "runtime": "nodejs22.x",
+      "timeout": 10
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustApp-EcsEventsServiceEventsPermission",
+    "parent": "RustApp",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustAppEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEventsServiceEvents"
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustApp-EcsEventsStoppedTasksPermission",
+    "parent": "RustApp",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustAppEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustApp-EcsEventsStoppedTasks"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "RustApp-WebListenerHTTP80",
+    "parent": "RustApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "defaultActions": [
+        {
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebTargetRustApp-WebHTTP8080",
+          "type": "forward"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:RustApp-WebLoadBalancer",
+      "port": 80,
+      "protocol": "HTTP"
+    }
+  },
+  {
+    "type": "aws:lb/loadBalancer:LoadBalancer",
+    "name": "RustApp-WebLoadBalancer",
+    "parent": "RustApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/loadBalancer:LoadBalancer\"}"
+    ],
+    "inputs": {
+      "dropInvalidHeaderFields": true,
+      "enableCrossZoneLoadBalancing": true,
+      "internal": false,
+      "loadBalancerType": "application",
+      "name": "RustAppWebLoadB-<random>",
+      "securityGroups": [
+        "RustApp-WebLoadBalancerSecurityGroup-id"
+      ],
+      "subnets": [
+        "subnet-public"
+      ]
+    }
+  },
+  {
+    "type": "aws:lb/targetGroup:TargetGroup",
+    "name": "RustApp-WebTargetRustApp-WebHTTP8080",
+    "parent": "RustApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/targetGroup:TargetGroup\"}"
+    ],
+    "inputs": {
+      "healthCheck": {
+        "healthyThreshold": 5,
+        "interval": 10,
+        "matcher": "200",
+        "path": "/up",
+        "timeout": 5,
+        "unhealthyThreshold": 2
+      },
+      "namePrefix": "HTTP",
+      "port": 8080,
+      "protocol": "HTTP",
+      "targetType": "ip",
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:s3/bucket:Bucket",
+    "name": "RustApp-EnvFiles",
+    "parent": "RustApp",
+    "aliases": [
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}",
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}"
+    ],
+    "inputs": {
+      "bucket": "app-dev-rustappenvfiles-<random>",
+      "forceDestroy": true
+    }
+  },
+  {
+    "type": "aws:s3/bucketPolicy:BucketPolicy",
+    "name": "RustApp-EnvFilesPolicy",
+    "parent": "RustApp",
+    "dependsOn": [
+      "RustApp-EnvFilesPublicAccessBlock"
+    ],
+    "inputs": {
+      "bucket": "app-dev-rustappenvfiles-<random>",
+      "policy": {
+        "Statement": [
+          {
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:mock:us-east-1:123456789012:RustApp-WebExecutionRole",
+                  "arn:aws:mock:us-east-1:123456789012:RustApp-queueExecutionRole"
+                ]
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:RustApp-EnvFiles/*",
+            "Sid": "DenyReadsExceptTheServices"
+          },
+          {
+            "Action": "s3:*",
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": [
+              "arn:aws:mock:us-east-1:123456789012:RustApp-EnvFiles",
+              "arn:aws:mock:us-east-1:123456789012:RustApp-EnvFiles/*"
+            ],
+            "Sid": "DenyInsecureTransport"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock",
+    "name": "RustApp-EnvFilesPublicAccessBlock",
+    "parent": "RustApp",
+    "inputs": {
+      "blockPublicAcls": true,
+      "blockPublicPolicy": true,
+      "bucket": "app-dev-rustappenvfiles-<random>",
+      "ignorePublicAcls": true,
+      "restrictPublicBuckets": true
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "RustApp-queueCloudmapService",
+    "parent": "RustApp-queue",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "RustApp-queue.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "RustApp-WebCloudmapService",
+    "parent": "RustApp-Web",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "RustApp-Web.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "RustApp-queueImageRustApp-queue",
+    "parent": "RustApp-queue",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "BINARY": "example-app",
+        "BUILD_COMMANDS": "/bin/sh -c 'true'",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/conf",
+        "CONTAINER_TYPE": "cli",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/worker-queue",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/deploy",
+        "NODE_VERSION": "24",
+        "RUST_VERSION": "1.100",
+        "SST_ENV_SOURCE": ".env.rust",
+        "SST_VITE_ENV": {
+          "VITE_FROM_FILE": "file",
+          "VITE_FROM_VARS": "vars"
+        }
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-queue-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-queue-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.rust"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        },
+        "SST_RESOURCE_RustAppDatabase": {
+          "database": "app",
+          "engine": "postgres",
+          "host": "db.example.com",
+          "password": "p@ss#word/1",
+          "provider": "planetscale",
+          "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+          "username": "app"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-queue"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "RustApp-WebImageRustApp-Web",
+    "parent": "RustApp-Web",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "BINARY": "example-app",
+        "BUILD_COMMANDS": "/bin/sh -c 'true'",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/conf",
+        "CONTAINER_TYPE": "web",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/web",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/RustApp/deploy",
+        "NODE_VERSION": "24",
+        "RUST_VERSION": "1.100",
+        "SST_ENV_SOURCE": ".env.rust",
+        "SST_VITE_ENV": {
+          "VITE_FROM_FILE": "file",
+          "VITE_FROM_VARS": "vars"
+        }
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-Web-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-Web-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.rust"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        },
+        "SST_RESOURCE_RustAppDatabase": {
+          "database": "app",
+          "engine": "postgres",
+          "host": "db.example.com",
+          "password": "p@ss#word/1",
+          "provider": "planetscale",
+          "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+          "username": "app"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustApp-Web"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "pulumi-nodejs:dynamic:Resource",
+    "name": "RustApp-EnvFile.sst.aws.EnvFile",
+    "parent": "RustApp",
+    "dependsOn": [
+      "RustApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "autoInject": true,
+      "envFilePath": "<root>/pkg/@kirschbaum-development/laravel/RustApp/deploy/.env",
+      "fingerprint": "9fa5823f2db03052de0b6c9c53281c5b3931ba385b68210a41253c7541e1c4aa",
+      "linkedEnvironment": {
+        "secret": {
+          "DATABASE_URL": "postgres://app:p%40ss%23word%2F1@db.example.com:5432/app?sslmode=verify-full&sslrootcert=%2Fetc%2Fssl%2Fcerts%2Fca-certificates.crt",
+          "DB_CONNECTION": "postgres"
+        }
+      },
+      "linkedSecrets": [],
+      "logFormat": "json",
+      "objectKey": "env/<hash>.env",
+      "runtime": "rust",
+      "runtimeEnvironment": {
+        "VITE_FROM_VARS": "vars"
+      },
+      "sourcePath": "<root>/.env.rust",
+      "storage": {
+        "bucket": "app-dev-rustappenvfiles-<random>",
+        "partition": "aws",
+        "region": "us-east-1",
+        "secretName": "/app/dev/sst-laravel/RustApp/multiline-env/RustApp-EnvFile"
+      }
+    }
+  },
+  {
+    "type": "sst:aws:Cluster",
+    "name": "RustApp-Cluster",
+    "parent": "RustApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:LaravelService",
+    "name": "RustApp",
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "RustApp-queue",
+    "parent": "RustApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "RustApp-Web",
+    "parent": "RustApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "RustApp-queueDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "RustApp-WebDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Linkable",
+    "name": "RustAppDatabase",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Version",
+    "name": "RustApp-ClusterVersion",
+    "parent": "RustApp-Cluster",
+    "inputs": {}
+  }
+]

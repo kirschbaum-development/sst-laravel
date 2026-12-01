@@ -14,6 +14,8 @@ These rules hold from the first step to the last:
 
 Work from the Laravel root: the folder with `artisan` and a `composer.json` that requires `laravel/framework`. If you can't find one, stop and ask the user where the app is.
 
+A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a [Laravel Rust](https://laravel.com/rust) app: deploy it with `type: "rust"`. The CLI detects it. Its image builds the binary and the frontend, so skip `composer install` and `npm run build`. Follow [Laravel Rust](rust.md) where the guide speaks of PHP: `app <command>` instead of `php artisan <command>`, `queue: true` instead of Horizon, `middleware.trust_proxies` in `src/app.rs` instead of `bootstrap/app.php`.
+
 ## 2. Install the package
 
 If `package.json` doesn't list `@kirschbaum-development/sst-laravel`, install it:

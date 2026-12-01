@@ -38,6 +38,17 @@ export interface EnvironmentFileOptions {
   storage?: EnvStorage;
   /** The containers' own variables, which `${VAR}` in the env file can read. */
   runtimeEnvironment?: Input<Record<string, Input<string>>>;
+  /** `rust` for a Laravel Rust app (see `EnvFileInputs.runtime`). */
+  runtime?: 'rust';
+  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust). */
+  logFormat?: string;
+  /** The region the app is deployed to (Laravel Rust's AWS_DEFAULT_REGION). */
+  region?: Input<string>;
+  /**
+   * Create the resource without `file` or `secrets`, for the variables the
+   * package adds alone (a Laravel Rust app with linked resources).
+   */
+  withoutSource?: boolean;
 }
 
 export interface EnvironmentFile {
@@ -60,11 +71,11 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
   const secrets = environment?.secrets;
   const file = environment?.file as string | undefined;
 
-  if (!secrets && !file) {
+  if (!secrets && !file && !options.withoutSource) {
     return undefined;
   }
 
-  const sourcePath = secrets ? undefined : path.resolve(options.absSitePath, file!);
+  const sourcePath = secrets || !file ? undefined : path.resolve(options.absSitePath, file);
   const source = sourcePath && fs.existsSync(sourcePath) ? fs.readFileSync(sourcePath) : undefined;
 
   if (sourcePath && !source) {
@@ -80,7 +91,7 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
     fs.chmodSync(envFilePath, 0o600);
 
     if (source) {
-      warnAboutImageVariables(Object.keys(parseEnvFile(source.toString('utf8'))), options.messages);
+      warnAboutImageVariables(Object.keys(parseEnvFile(source.toString('utf8'))), options.messages, options.runtime);
     }
   } else if (runtime.isDryRun() && !fs.existsSync(envFilePath)) {
     // Previews don't create the resource, but may build the images: give them
@@ -95,7 +106,7 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
 
   const autoInject = environment?.autoInject !== false;
   const { linkedEnvironment, linkedSecrets } = autoInject
-    ? buildLinkedEnvironment(options.links, options.variables)
+    ? buildLinkedEnvironment(options.links, options.variables, options.runtime ?? 'php', options.region)
     : { linkedEnvironment: {}, linkedSecrets: [] };
 
   const resourceName = secrets ? `${options.name}-RemoteEnv` : `${options.name}-EnvFile`;
@@ -106,6 +117,7 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
     ...(options.logFormatter ? { logFormatter: options.logFormatter } : {}),
     linkedEnvironment,
     linkedSecrets,
+    ...(options.runtime ? { runtime: options.runtime, ...(options.logFormat ? { logFormat: options.logFormat } : {}) } : {}),
     ...(options.storage
       ? {
           storage: envFileStorageInput(options.storage, resourceName),
@@ -121,7 +133,7 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
           const variables = await pullSecrets(secretPath);
 
           if (options.storage && variables) {
-            warnAboutImageVariables(Object.keys(variables), options.messages);
+            warnAboutImageVariables(Object.keys(variables), options.messages, options.runtime);
           }
 
           return fingerprintSecrets(variables);
@@ -130,7 +142,7 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
     : {
         ...shared,
         sourcePath,
-        fingerprint: source ? createHash('sha256').update(source).digest('hex') : 'missing',
+        fingerprint: source ? createHash('sha256').update(source).digest('hex') : file ? 'missing' : 'none',
       };
   const objectKey = options.storage ? envFileObjectKey(inputs) : undefined;
   const resource = new EnvFile(
@@ -174,11 +186,13 @@ export function envFileObjectKey(inputs: EnvFileInputs): Output<string> {
  * Variables the images set are left out of what ECS sets: Laravel never let
  * the `.env` override them, so they had no effect there either.
  */
-function warnAboutImageVariables(names: string[], messages: string[]) {
-  const ignored = names.filter(isImageVariable);
+function warnAboutImageVariables(names: string[], messages: string[], runtime?: 'rust') {
+  const ignored = names.filter((name) => isImageVariable(name, runtime ?? 'php'));
 
   if (ignored.length > 0) {
-    const message = `The environment sets ${ignored.join(', ')}, which the container image sets. They are left out, as Laravel ignored them in the .env. Set them in config.environment.vars to change them.`;
+    const message = runtime === 'rust'
+      ? `The environment sets ${ignored.join(', ')}, which the container image sets: where the server listens and where the app is. They are left out.`
+      : `The environment sets ${ignored.join(', ')}, which the container image sets. They are left out, as Laravel ignored them in the .env. Set them in config.environment.vars to change them.`;
     console.warn(`[sst-laravel] ${message}`);
     messages.push(message);
   }

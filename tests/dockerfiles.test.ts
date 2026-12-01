@@ -18,7 +18,7 @@ function parseDockerfile(dockerfile: string) {
   let stage: Stage | undefined;
 
   for (const line of content.split('\n')) {
-    const from = line.match(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/i);
+    const from = line.match(/^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i);
     const arg = line.match(/^ARG\s+([A-Za-z_][A-Za-z0-9_]*)/);
     const copyFrom = line.match(/^COPY\s+.*--from=(\S+)/);
 
@@ -90,5 +90,82 @@ describe.each([
 
   it('passes the OPcache build arg on to the container', () => {
     expect(parseDockerfile(dockerfile).content).toContain('ENV PHP_OPCACHE_ENABLE=${SST_PHP_OPCACHE_ENABLE}');
+  });
+});
+
+describe('the Laravel Rust image', () => {
+  const dockerfile = 'Dockerfile.rust';
+  const image = buildImage({
+    ...imageOptions,
+    phpExtensions: undefined,
+    role: 'rust',
+    confPath: '/app/.sst/laravel/conf',
+    rust: { binary: 'example-app', containerType: 'web' },
+  });
+  const { content, stages } = parseDockerfile(dockerfile);
+
+  it('builds the deploy stage, from the assets and build stages', () => {
+    expect(image.target).toBe('deploy');
+    expect(Object.keys(stages)).toEqual(expect.arrayContaining(['xx', 'assets', 'build', 's6-build', 'base', 'deploy']));
+    expect(stages.deploy.copiesFrom).toEqual(expect.arrayContaining(['assets', 'build']));
+  });
+
+  it('only passes build args Dockerfile.rust reads', () => {
+    expect(argsReadBy(dockerfile, image.target)).toEqual(expect.arrayContaining(Object.keys(image.args)));
+  });
+
+  it('builds the binary and the frontend on the build platform', () => {
+    expect(content).toMatch(/^FROM --platform=\$BUILDPLATFORM [^\n]* AS assets$/m);
+    expect(content).toMatch(/^FROM --platform=\$BUILDPLATFORM [^\n]* AS build$/m);
+    expect(content).toContain('xx-cargo build --release');
+  });
+
+  it('never copies .sst, local env files, or build outputs into a layer', () => {
+    const copies = content.match(/find \/app-source [^\n]*/g)!;
+
+    expect(copies).toHaveLength(2);
+    for (const copy of copies) {
+      for (const excluded of ['.sst', 'target', 'node_modules', '.env', "'.env.*'"]) {
+        expect(copy).toContain(`! -name ${excluded}`);
+      }
+    }
+    expect(content).not.toContain('--exclude');
+    expect(content).not.toMatch(/^COPY[^\n]*\.env/m);
+    expect(content).not.toMatch(/^COPY [^\n]* \. /m);
+  });
+
+  it("copies the app without its files' times, so Cargo never takes an older checkout for up to date", () => {
+    const copies = content.match(/find \/app-source [^\n]*/g)!;
+
+    for (const copy of copies) {
+      expect(copy).toContain('cp -dR --preserve=mode');
+      expect(copy).not.toMatch(/cp -a|--preserve=(all|timestamps)|-p /);
+    }
+  });
+
+  it("removes the configured env file and the developer's Cargo settings in the step that copies them", () => {
+    const copies = content.split(/^RUN /m).filter((step) => step.includes('find /app-source'));
+
+    expect(copies).toHaveLength(2);
+    for (const step of copies) {
+      expect(step).toContain('while IFS= read -r source; do [ -z "$source" ] || rm -f -- "/app/$source"; done');
+      expect(step).toContain('find /app/storage -mindepth 1 ! -type d ! -name .gitignore -delete');
+    }
+    expect(copies[1]).toContain('rm -f /app/.cargo/config.local.toml');
+    // The compile step builds a copy newer than the cached target folder.
+    expect(content).toContain('cp -dR --preserve=mode /app /tmp/app && cd /tmp/app');
+  });
+
+  it('stops on SIGTERM and runs s6-overlay through the entrypoint, as www-data', () => {
+    expect(content).toMatch(/^STOPSIGNAL SIGTERM$/m);
+    expect(content).toMatch(/^ENTRYPOINT \["entrypoint\.sh"\]$/m);
+    expect(content).toMatch(/^CMD \["\/init"\]$/m);
+    expect(content).toMatch(/^USER www-data$/m);
+  });
+
+  it('listens where the load balancer forwards, without setting APP_ENV', () => {
+    expect(content).toContain('SERVER_HOST=0.0.0.0');
+    expect(content).toContain('SERVER_PORT=8080');
+    expect(content).not.toMatch(/APP_ENV=/);
   });
 });

@@ -16,6 +16,8 @@ This package deploys a full-blown infrastructure in AWS, with zero downtime depl
 
 Behind the scenes, we use the powerful PHP containers from [Serverside Up](https://serversideup.net/open-source/docker-php/).
 
+It also deploys [Laravel Rust](https://laravel.com/rust) apps: set `type: "rust"`, and the image builds the app's binary and frontend. See [Laravel Rust](rust.md).
+
 [Why SST Laravel](why-sst-laravel.md) explains what this setup gives you: infrastructure as code, auto-scaling, linked AWS resources, and security without long-lived AWS keys.
 
 ![](../images/diagram.png)
@@ -83,6 +85,7 @@ The documentation also lives in [`docs/`](README.md) and ships with the npm pack
 | [Web](web.md) | The HTTP service: domain, container size, scaling, health check, HTTPS redirect, and access logs. |
 | [Workers](workers.md) | Horizon, the scheduler, and custom commands in worker containers or in the web container. |
 | [Reverb](reverb.md) | A dedicated Laravel Reverb service for WebSockets, with its own domain. |
+| [Laravel Rust](rust.md) | Deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"`: how the image is built, what runs, its environment, and linked resources. |
 | [Load Balancer](load-balancer.md) | The secure defaults of the load balancer, the IP allowlist, and access logs in S3. |
 | [Environment Variables](environment-variables.md) | Environment files, SST secrets, `RemoteEnvVault` (AWS Secrets Manager), and the variables SST Laravel adds. |
 | [Environment File Sources](environment-file-sources.md) | Fetch the environment file from S3, 1Password, or a GitHub Actions secret before each deploy, on your machine and in CI. |

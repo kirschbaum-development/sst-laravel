@@ -137,7 +137,8 @@ vi.mock('@aws-sdk/client-s3', () => ({
 }));
 
 import * as pulumi from '@pulumi/pulumi';
-import { buildEnvFileContent, EnvFile, envFileProvider, ResolvedEnvFileInputs } from '../src/env-file-resource';
+import { buildEnvFileContent, classifyAppUrl, EnvFile, envFileProvider, ResolvedEnvFileInputs } from '../src/env-file-resource';
+import { loadDotenvyFile } from '../src/dotenvy';
 
 const HEADER = '# --- SST-LARAVEL AUTO-INJECTED VARIABLES ---';
 
@@ -443,5 +444,133 @@ describe('EnvFile', () => {
     // A class field would reset them after Pulumi sets them.
     expect(await value(envFile.ssm)).toEqual(ssm);
     expect(await value(envFile.ignoredVariables)).toEqual(['PHP_MEMORY_LIMIT']);
+  });
+});
+
+describe('classifyAppUrl', () => {
+  it.each([
+    [undefined, 'missing'],
+    ['', 'missing'],
+    ['https://example.com', 'usable'],
+    ['http://app.internal:8080/base', 'usable'],
+    ['http://localhost:8000', 'loopback'],
+    ['http://localhost.:8000', 'loopback'],
+    ['http://app.localhost', 'loopback'],
+    ['http://127.0.0.1', 'loopback'],
+    ['http://127.1', 'loopback'],
+    ['http://0.0.0.0:8000', 'loopback'],
+    ['http://[::1]:8000', 'loopback'],
+    ['http://[::ffff:127.0.0.1]', 'loopback'],
+    ['https://', 'invalid'],
+    ['https:example.com', 'invalid'],
+    [' https://example.com', 'invalid'],
+    ['https://example.com ', 'invalid'],
+    ['https://localhost.example.com', 'usable'],
+    ['https://user@example.com', 'invalid'],
+    ['https://@example.com', 'invalid'],
+    ['https://user:token@example.com', 'invalid'],
+    ['ftp://example.com', 'invalid'],
+    ['example.com', 'invalid'],
+  ])('%j is %s', (url, status) => {
+    expect(classifyAppUrl(url)).toBe(status);
+  });
+});
+
+describe('the env file of a Laravel Rust app', () => {
+  const storage = { bucket: 'env-bucket', region: 'us-east-1', partition: 'aws', secretName: '/app/production/sst-laravel/App/multiline-env/App-EnvFile' };
+
+  function rustInputs(source: string, extra: Partial<ResolvedEnvFileInputs> = {}): ResolvedEnvFileInputs {
+    const sourcePath = path.join(tempDir(), '.env.production');
+    fs.writeFileSync(sourcePath, source);
+
+    return {
+      envFilePath: path.join(tempDir(), '.env'),
+      sourcePath,
+      fingerprint: 'f',
+      runtime: 'rust',
+      logFormat: 'json',
+      linkedEnvironment: { DATABASE_URL: 'postgres://app:p%40ss@db/app', REVERB_HOST: 'ws.example.com' },
+      runtimeEnvironment: { REVERB_HOST: 'ws.example.com' },
+      storage,
+      objectKey: 'env/rust.env',
+      ...extra,
+    };
+  }
+
+  it('reads the source the way Laravel Rust does, and the linked resources win over it', async () => {
+    const inputs = rustInputs([
+      'APP_KEY=base64:test',
+      'DATABASE_URL=postgres://postgres@127.0.0.1/laravel',
+      'A=first',
+      'A=second',
+      'B=$A',
+      'HASH=a#b',
+      'VITE_REVERB_HOST="${REVERB_HOST}"',
+      'SERVER_HOST=127.0.0.1',
+    ].join('\n'));
+    const { outs } = await envFileProvider.create!(inputs);
+    const uploaded = Object.fromEntries(aws.objects.get('env/rust.env')!.body.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+
+    expect(uploaded).toMatchObject({
+      APP_KEY: 'base64:test',
+      DATABASE_URL: 'postgres://app:p%40ss@db/app',
+      A: 'first',
+      B: 'second',
+      HASH: 'a#b',
+      VITE_REVERB_HOST: 'ws.example.com',
+      LOG_FORMAT: 'json',
+      LOG_CHANNEL: 'stderr',
+    });
+    // Where the server listens is the image's.
+    expect(uploaded).not.toHaveProperty('SERVER_HOST');
+    expect(outs.ignoredVariables).toEqual(['SERVER_HOST']);
+    expect(outs).toMatchObject({ publicVariables: { VITE_REVERB_HOST: 'ws.example.com' }, appUrlStatus: 'missing' });
+    expect(outs).not.toHaveProperty('logFormatter');
+  });
+
+  it("says what the environment's APP_URL is, never what it holds", async () => {
+    const status = async (source: string, appUrl?: string) =>
+      (await envFileProvider.create!(rustInputs(source, appUrl ? { appUrl } : {}))).outs.appUrlStatus;
+
+    expect(await status('APP_URL=http://localhost:8000')).toBe('loopback');
+    expect(await status('APP_URL=https://app.example.com/?ref=sentinel')).toBe('usable');
+    expect(await status('APP_URL=https://user:token@app.example.com')).toBe('invalid');
+    expect(await status('APP_KEY=x', 'https://example.com')).toBe('usable');
+    expect(await status('APP_URL=nope')).toBe('invalid');
+  });
+
+  it('keeps any variable name through the upload, __proto__ included', async () => {
+    await envFileProvider.create!(rustInputs('__proto__=kept\nconstructor=too'));
+
+    expect(aws.objects.get('env/rust.env')!.body).toMatch(/^__proto__=kept$/m);
+    expect(aws.objects.get('env/rust.env')!.body).toMatch(/^constructor=too$/m);
+  });
+
+  it('leaves LOG_FORMAT to the source when it sets one', async () => {
+    await envFileProvider.create!(rustInputs('LOG_FORMAT=text'));
+
+    expect(aws.objects.get('env/rust.env')!.body).toContain('LOG_FORMAT=text\n');
+  });
+
+  it("fails the deploy on a file Laravel Rust can't read, without its values", async () => {
+    await expect(envFileProvider.create!(rustInputs('DB_PASSWORD=hunter2 secret')))
+      .rejects.toThrow(/^Laravel Rust can't read the environment file: The value of DB_PASSWORD has whitespace without quotes\.$/);
+  });
+
+  it('writes a file Laravel Rust reads back exactly without storage, under sst dev', async () => {
+    const inputs = rustInputs('APP_KEY=x\nTABBED="a\tb"\nENDS="x\\\\"', { storage: undefined, objectKey: undefined });
+    await envFileProvider.create!(inputs);
+
+    expect(loadDotenvyFile(fs.readFileSync(inputs.envFilePath, 'utf8'))).toMatchObject({ APP_KEY: 'x', TABBED: 'a\tb', ENDS: 'x\\' });
+  });
+
+  it("leaves a PHP app's resource as it was: no Laravel Rust outputs, and a no-op diff", async () => {
+    const sourcePath = path.join(tempDir(), '.env.production');
+    fs.writeFileSync(sourcePath, 'APP_KEY=x\n');
+    const php: ResolvedEnvFileInputs = { envFilePath: path.join(tempDir(), '.env'), sourcePath, fingerprint: 'f', storage, objectKey: 'env/php.env', runtimeEnvironment: {} };
+    const { outs } = await envFileProvider.create!(php);
+
+    expect(Object.keys(outs).sort()).toEqual(['envFilePath', 'fingerprint', 'ignoredVariables', 'objectKey', 'runtimeEnvironment', 'sourcePath', 'ssm', 'storage']);
+    expect((await envFileProvider.diff!('id', outs, php)).changes).toBe(false);
   });
 });

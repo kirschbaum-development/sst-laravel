@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Laravel Rust](https://laravel.com/rust) apps: `type: "rust"` builds the app's binary and frontend in the image (`Dockerfile.rust`, cross-compiled for the containers' architecture) and runs the binary as `www-data` under s6-overlay, as the web server (`/up` health check), queue worker, scheduler, Reverb, and your own tasks. `config.rust` sets the Rust and Node.js versions, the binary, and the frontend build. Linked resources set `DATABASE_URL`, `REDIS_URL`, and the other variables Laravel Rust reads, the env file is read the way Laravel Rust reads it, and the containers get the web URL as `APP_URL` when the environment's is missing or a local address. The queue worker gets up to 120 seconds to finish its jobs when its container stops. `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect a Laravel Rust app (`--runtime` to choose). See [Laravel Rust](docs/rust.md).
+- `queue` on `web` and `workers[]` runs a queue worker: `php artisan queue:work` (or `app queue:work`), with an optional `connection` and `queues`. In workers, the container stops when it exits, as with Horizon.
+
 ### Fixed
 
 - Containers shut down gracefully when ECS stops them. The images declared `STOPSIGNAL SIGQUIT`, which Fargate sends since December 2025, but s6-overlay ignores `SIGQUIT`, so ECS killed Horizon, queue workers, and in-flight requests at the end of the stop timeout. Both images now stop on `SIGTERM`.

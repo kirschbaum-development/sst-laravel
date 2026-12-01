@@ -1,0 +1,221 @@
+# syntax=docker/dockerfile:1
+
+# The image of every service of a Laravel Rust app (`type: "rust"`): the
+# app's binary, run by s6-overlay as www-data, like the PHP images.
+#
+# The binary and the frontend are built on the machine's own platform and
+# the binary is cross-compiled with tonistiigi/xx for the target platform,
+# so building for the other architecture doesn't compile Rust under
+# emulation. The few RUN steps of the target platform (apt, s6-overlay,
+# buildCommands) still need binfmt/QEMU for that, as the PHP images do.
+
+ARG RUST_VERSION=1.100
+ARG NODE_VERSION=24
+ARG DEBIAN_VERSION=trixie
+ARG XX_VERSION=1.10.0
+
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:${XX_VERSION} AS xx
+
+########
+# Assets
+########
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-${DEBIAN_VERSION}-slim AS assets
+
+WORKDIR /app
+
+# The app, without .sst (deployment files), the build outputs, and local
+# env files: none of them belongs in a layer, and the build cache SST
+# exports keeps the layers of every stage.
+#
+# In the same step, so no layer has them: SST_ENV_SOURCE (config.environment
+# .file and the file it points to, one per line) is removed, and so is what
+# a local copy wrote to storage (logs, uploads, sessions), keeping its
+# folders. The copy doesn't keep the files' times (see the build stage).
+ARG SST_ENV_SOURCE=""
+RUN --mount=type=bind,target=/app-source \
+    find /app-source -mindepth 1 -maxdepth 1 ! -name .sst ! -name target ! -name node_modules ! -name .env ! -name '.env.*' -exec cp -dR --preserve=mode -t /app -- {} + \
+    && printf '%s\n' "$SST_ENV_SOURCE" | while IFS= read -r source; do [ -z "$source" ] || rm -f -- "/app/$source"; done \
+    && if [ -d /app/storage ]; then find /app/storage -mindepth 1 ! -type d ! -name .gitignore -delete; fi
+
+# `auto` builds with npm when package.json has a `build` script, `none`
+# skips the frontend, `command` runs ASSETS_COMMAND. The build gets the
+# public `VITE_*` variables (SST_VITE_ENV) as its own environment, which
+# Vite prefers to any .env file and doesn't expand again.
+ARG ASSETS_MODE=auto
+ARG ASSETS_COMMAND=""
+ARG SST_VITE_ENV="{}"
+RUN --mount=type=cache,target=/root/.npm,sharing=locked \
+    set -eu; \
+    mkdir -p public bootstrap resources/views storage/app storage/logs; \
+    case "$ASSETS_MODE" in \
+      none) exit 0 ;; \
+      command) command="$ASSETS_COMMAND" ;; \
+      *) \
+        if [ ! -f package.json ] || ! node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)'; then exit 0; fi; \
+        if [ -f package-lock.json ]; then command="npm ci --no-audit --no-fund && npm run build"; else command="npm install --no-audit --no-fund && npm run build"; fi ;; \
+    esac; \
+    node -e ' \
+      const { spawnSync } = require("node:child_process"); \
+      const { SST_VITE_ENV, ...env } = process.env; \
+      const result = spawnSync("/bin/sh", ["-c", process.argv[1]], { stdio: "inherit", env: { ...env, ...JSON.parse(SST_VITE_ENV || "{}") } }); \
+      process.exit(result.status ?? 1); \
+    ' "$command"
+
+
+#######
+# Build
+#######
+FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-slim-${DEBIAN_VERSION} AS build
+
+COPY --from=xx / /
+ARG TARGETPLATFORM
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends clang lld \
+    && xx-apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# One target folder for every build, cached between builds. The app's
+# .cargo/config.toml moves Cargo's build-dir to its home; keep it here.
+# Its config.local.toml has settings for the developer's machine (a linker,
+# target-cpu=native), so the copy below leaves it out.
+ENV CARGO_TARGET_DIR=/cargo-target CARGO_BUILD_BUILD_DIR=/cargo-target/build CARGO_INCREMENTAL=0
+
+# The source is copied without its files' times (and the compile step
+# refreshes them), so they're newer than anything in the cached target
+# folder and Cargo always rebuilds the app's own crates: an older checkout
+# must not look up to date. The dependencies stay cached. The env file and
+# storage are left out as in the assets stage.
+ARG SST_ENV_SOURCE=""
+RUN --mount=type=bind,target=/app-source \
+    find /app-source -mindepth 1 -maxdepth 1 ! -name .sst ! -name target ! -name node_modules ! -name .env ! -name '.env.*' -exec cp -dR --preserve=mode -t /app -- {} + \
+    && printf '%s\n' "$SST_ENV_SOURCE" | while IFS= read -r source; do [ -z "$source" ] || rm -f -- "/app/$source"; done \
+    && if [ -d /app/storage ]; then find /app/storage -mindepth 1 ! -type d ! -name .gitignore -delete; fi \
+    && rm -f /app/.cargo/config.local.toml
+
+# The binary is `config.rust.binary`, or else the package's `default-run`,
+# or else its name, as `cargo run` picks it. It's installed as `app`.
+ARG BINARY=""
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/cargo-target,sharing=locked \
+    set -eu; \
+    name="$BINARY"; \
+    if [ -z "$name" ]; then name="$(sed -n '/^\[package\]/,/^\[/s/^default-run *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"; fi; \
+    if [ -z "$name" ]; then name="$(sed -n '/^\[package\]/,/^\[/s/^name *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"; fi; \
+    if [ -z "$name" ]; then echo "sst-laravel: Cargo.toml has no [package] name. Set config.rust.binary to the name of the app's binary." >&2; exit 1; fi; \
+    locked=""; if [ -f Cargo.lock ]; then locked="--locked"; fi; \
+    # BuildKit may restore the copied source from its cache, with the times \
+    # of an older build, while the target cache has a newer one. A copy \
+    # with new times, removed in this step, is newer than anything there, \
+    # so Cargo rebuilds the app's crates, and /app and the layer stay as \
+    # they are. \
+    rm -rf /tmp/app && cp -dR --preserve=mode /app /tmp/app && cd /tmp/app; \
+    if ! xx-cargo build --release $locked --bin "$name"; then \
+      echo "sst-laravel: building the \"$name\" binary failed. If the app's binary has another name, set config.rust.binary." >&2; exit 1; \
+    fi; \
+    cd /app && rm -rf /tmp/app; \
+    mkdir -p /out; \
+    install -m 0755 "/cargo-target/$(xx-cargo --print-target-triple)/release/$name" /out/app; \
+    xx-verify /out/app
+
+##########
+# S6 Build
+##########
+FROM debian:${DEBIAN_VERSION}-slim AS s6-build
+
+ARG CONF_PATH
+ARG S6_DIR='/opt/s6/'
+ARG S6_SRC_URL="https://github.com/just-containers/s6-overlay/releases/download"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=755 $CONF_PATH /
+
+RUN s6-install.sh
+
+############
+# BASE IMAGE
+############
+FROM debian:${DEBIAN_VERSION}-slim AS base
+
+ARG CONF_PATH
+
+LABEL authors="Kirschbaum"
+LABEL maintainer="Kirschbaum"
+
+# The app talks TLS with rustls, which needs the CA certificates. procps
+# gives a shell in the container (`sst-laravel ssh`) ps and kill.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends ca-certificates procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# The entrypoint and s6-overlay, as in the PHP worker image.
+COPY --chmod=755 $CONF_PATH /
+COPY --from=s6-build /opt/s6/ /
+
+# Runtime customization stays before the app copy so app changes reuse it.
+# The component quotes each command for its own shell and stops on failure.
+ARG BUILD_COMMANDS=""
+RUN /bin/sh -c "$BUILD_COMMANDS"
+
+##############
+# Deploy image
+##############
+FROM base AS deploy
+
+ARG CUSTOM_CONF_PATH
+ARG DEPLOY_PATH=/.sst/laravel/deploy
+ARG CONTAINER_TYPE=web
+
+# The server listens on every interface, on the port the load balancer
+# forwards to. APP_ENV is left unset (Laravel Rust then runs as
+# production), so the environment's own APP_ENV applies.
+ENV CONTAINER_TYPE=${CONTAINER_TYPE} \
+    APP_BASE_DIR=/var/www/html \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8080 \
+    S6_KILL_GRACETIME=3000 \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2
+
+WORKDIR /var/www/html
+
+# What the binary reads at runtime: the frontend build, the views, and
+# storage, which it writes to. No source code.
+COPY --from=assets /app/public ./public
+COPY --from=assets /app/resources/views ./resources/views
+COPY --from=assets /app/bootstrap ./bootstrap
+COPY --from=assets --chown=www-data:www-data /app/storage ./storage
+COPY --from=build /out/app /usr/local/bin/app
+
+# ECS sets the environment variables; the container writes them to this
+# file when it starts (45-sst-laravel-env.sh), so commands run in the
+# container read the same values. The image never carries the environment.
+RUN printf '%s\n' '# sst-laravel: ECS sets the environment variables. The container writes them here when it starts.' > .env \
+    && chmod 600 .env \
+    && chown www-data:www-data /var/www/html .env \
+    && chown -R www-data:www-data /run
+
+COPY --chmod=755 $DEPLOY_PATH/45-sst-laravel-env.sh /etc/entrypoint.d/45-sst-laravel-env.sh
+COPY --chmod=755 $DEPLOY_PATH/60-deploy.sh /etc/entrypoint.d/60-deploy.sh
+
+# This service's generated s6-overlay services. It comes last so every
+# layer above is the same for all services and comes from the build cache.
+RUN test -n "$CUSTOM_CONF_PATH"
+COPY --chmod=755 $CUSTOM_CONF_PATH /
+
+USER www-data
+
+EXPOSE 8080
+
+ENTRYPOINT ["entrypoint.sh"]
+
+# s6-overlay shuts down gracefully on SIGTERM; its SIGQUIT handler is empty.
+STOPSIGNAL SIGTERM
+
+CMD ["/init"]

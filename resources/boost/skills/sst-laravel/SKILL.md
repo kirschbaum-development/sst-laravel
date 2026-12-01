@@ -43,6 +43,8 @@ Find the Laravel root. Inspect `composer.json`, `package.json`, `.env.example`, 
 - a custom domain and DNS provider;
 - how environment variables are managed today: stage env files, `RemoteEnvVault` or `sst.Secret` in an SST config, a secrets tool (1Password `op://` references, `doppler.yaml`, `.infisical.json`), CI workflows in `.github/workflows`.
 
+A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a [Laravel Rust](https://laravel.com/rust) app. Deploy it with `type: "rust"` and read `docs/rust.md` before the plan: the image builds the binary and the frontend (skip `composer install` and `npm run build` below), commands are `app <command>` instead of `php artisan <command>`, queues use `queue: true` instead of Horizon, trusted proxies go in `src/app.rs` (`middleware.trust_proxies`), and the linked resources need the matching Cargo features of `laravel-rust`. The CLI detects the app.
+
 Install the package if `package.json` does not list it yet. `sst.config.ts` imports it, and `npx sst-laravel` only runs this CLI once it is installed — before that, `npx` looks for a different, unscoped package:
 
 ```bash

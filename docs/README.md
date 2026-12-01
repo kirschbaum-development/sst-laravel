@@ -23,6 +23,7 @@ Everything else can be read as you need it.
 | [Web](web.md) | The HTTP service: domain, container size, scaling, health check, HTTPS redirect, and access logs. |
 | [Workers](workers.md) | Horizon, the scheduler, and custom commands in worker containers or in the web container. |
 | [Reverb](reverb.md) | A dedicated Laravel Reverb service for WebSockets, with its own domain. |
+| [Laravel Rust](rust.md) | Deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"`: how the image is built, what runs, its environment, and linked resources. |
 | [Load Balancer](load-balancer.md) | The secure defaults of the load balancer, the IP allowlist, and access logs in S3. |
 | [Environment Variables](environment-variables.md) | Environment files, SST secrets, `RemoteEnvVault` (AWS Secrets Manager), and the variables SST Laravel adds. |
 | [Environment File Sources](environment-file-sources.md) | Fetch the environment file from S3, 1Password, or a GitHub Actions secret before each deploy, on your machine and in CI. |

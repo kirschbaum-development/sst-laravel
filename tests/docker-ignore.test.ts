@@ -6,6 +6,7 @@ import {
   buildDockerIgnoreContent,
   DOCKER_IGNORE_DEFAULTS,
   ensureDockerIgnore,
+  ignoresCargoTarget,
   resolveDockerIgnorePath,
 } from '../src/docker-ignore';
 
@@ -79,5 +80,27 @@ describe('ensureDockerIgnore', () => {
     expect(resolveDockerIgnorePath(context, 'Dockerfile.worker')).toBe(
       path.join(context, '.dockerignore'),
     );
+  });
+});
+
+describe('Laravel Rust', () => {
+  it("writes defaults that leave out Cargo's target folder and the frontend build, but keep tests", () => {
+    const content = buildDockerIgnoreContent(null, 'rust')!;
+
+    expect(content.split('\n')).toEqual(expect.arrayContaining(['target', 'node_modules', '.env', '.env.*', 'public/build', 'bootstrap/ssr', '.sst', '!.sst/laravel']));
+    expect(content.split('\n')).not.toContain('tests');
+  });
+
+  it("asks for a target line when an existing file doesn't leave the folder out", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dockerignore-rust-'));
+    fs.writeFileSync(path.join(dir, '.dockerignore'), 'node_modules\n');
+
+    expect(ensureDockerIgnore(dir, 'Dockerfile.rust', 'rust')).toMatch(/doesn't leave out Cargo's target folder/);
+    fs.appendFileSync(path.join(dir, '.dockerignore'), '/target\n');
+    // Moves the .sst lines back to the end, and says nothing about target.
+    expect(ensureDockerIgnore(dir, 'Dockerfile.rust', 'rust')).not.toMatch(/target/);
+    expect(ensureDockerIgnore(dir, 'Dockerfile.rust', 'rust')).toBeNull();
+    expect(ignoresCargoTarget('target/\n')).toBe(true);
+    expect(ignoresCargoTarget('targets\n')).toBe(false);
   });
 });

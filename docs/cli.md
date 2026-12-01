@@ -45,7 +45,7 @@ Commands that work with a deployed stage (`status`, `ssh`, `command:run`, `logs`
 
 ## `init`
 
-Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
+Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. In a [Laravel Rust](rust.md) app, it writes `type: "rust"` with a Postgres database, a queue worker, and an `infra/deploy.sh` that runs the migrations when the web container starts. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
 
 ```bash
 npx sst-laravel init
@@ -81,6 +81,8 @@ It checks:
 - the drivers in the stage env file (or `.env.example` when it doesn't exist yet), with a warning for SQLite, and `APP_KEY`/`APP_DEBUG` in the stage file;
 - trusted proxies in `bootstrap/app.php`;
 - that git ignores each env file on disk and the stage file, by asking `git check-ignore` about the real files.
+
+In a [Laravel Rust](rust.md) app it checks Cargo instead of PHP, a committed `Cargo.lock`, that `.dockerignore` leaves out `target`, a missing or local `APP_URL` (without printing it), and the health route and `trust_proxies` in `src/app.rs`, and skips the PHP checks: the image builds the app and the frontend.
 
 Items marked `FIX` make the command exit with an error. Items marked `warn` are worth a look but don't block the deploy.
 
@@ -168,7 +170,7 @@ npx sst-laravel ssh {worker-name} --stage production
 
 ## `command:run`
 
-Runs a command in a running container. The command is prefixed with `php artisan` unless you pass `--raw`.
+Runs a command in a running container. The command is prefixed with `php artisan` unless you pass `--raw`. In a [Laravel Rust](rust.md) app, it's prefixed with `app`, the app's binary.
 
 ```bash
 npx sst-laravel command:run migrate:status --stage production
@@ -179,7 +181,8 @@ npx sst-laravel command:run --raw "php -v" --stage production
 **Options:**
 - `--service <service>` - Service to run the command in: `web`, `worker`, or a worker name (default: `web`)
 - `--container <container>` - Container name override
-- `--raw` - Run the command as given, without `php artisan`
+- `--raw` - Run the command as given, without `php artisan` (or `app`)
+- `--runtime <runtime>` - `php` or `rust` (default: detected from the current folder: a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`)
 
 ## `logs`
 
@@ -238,6 +241,7 @@ npx sst-laravel env:push [options]
 - `-p, --path <path>` - Secrets Manager path (default: the `RemoteEnvVault` `path` in `sst.config.ts`, or `/{app}/{stage}/env`)
 - `-i, --input <file>` - Input file path (default: `.env`)
 - `-f, --force` - Push without confirmation
+- `--runtime <runtime>` - `php` or `rust`: read the file the way Laravel or Laravel Rust reads it (default: detected from the current folder). A Laravel Rust app's references to other variables (`${NAME}`) are filled in from the file, never from your shell, and pushed as values; the command lists them.
 
 **Example:**
 ```bash
@@ -261,6 +265,7 @@ npx sst-laravel env:pull [options]
 - `-p, --path <path>` - Secrets Manager path (default: the `RemoteEnvVault` `path` in `sst.config.ts`, or `/{app}/{stage}/env`)
 - `-o, --output <file>` - Output file path (default: `.env.{stage}`)
 - `-f, --force` - Overwrite existing file without confirmation
+- `--runtime <runtime>` - `php` or `rust`: write the file so Laravel or Laravel Rust reads back the same values (default: detected from the current folder)
 
 **Example:**
 ```bash

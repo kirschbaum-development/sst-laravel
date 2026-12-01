@@ -110,6 +110,46 @@ instructions, or RUN flags. Use absolute paths for generated config. Never put
 secrets in build arguments. Containers still run as www-data. See
 `deploying.md#customizing-the-images`.
 
+## Laravel Rust apps (`type: "rust"`)
+
+A folder whose `Cargo.toml` depends on `laravel-rust` (no `artisan`) is a
+Laravel Rust app; `init`, `doctor`, `command:run`, `env:push`, and `env:pull`
+detect it (`--runtime rust` from another folder). Guide: `rust.md`.
+
+```ts
+const app = new LaravelService("MyApp", {
+  type: "rust",                         // plain string; builds the binary + frontend in the image
+  vpc,
+  link: [database],                     // sets DB_CONNECTION + DATABASE_URL (REDIS_URL, SQS_QUEUE, ...)
+  config: {
+    environment: { file: `.env.${$app.stage}` },
+    deployment: { script: "infra/deploy.sh" },   // `app migrate --force` when CONTAINER_TYPE=web; no lock: only with web scaling max 1
+    // rust: { binary: "example-app", version: "1.100", node: "24", assets: false },
+  },
+  web: { scheduler: true },             // app schedule:work; server is the laravel-server process
+  workers: [{ name: "queue", queue: true }],   // app queue:work; { connection, queues, concurrency }
+});
+```
+
+- No `composer install`/`npm run build` first: the image builds both. First
+  build ~5 min; `.dockerignore` must leave out `target`.
+- PHP options (`php`, `opcache`, `phpExtensions`, `horizon`, `web.accessLogs`,
+  `environment.inImage`) fail the deploy.
+- Health check is `/up`, which the app registers (`.health("/up")` in
+  `src/app.rs`, as new apps do). Other routes answer 400 to hosts other than
+  APP_URL's. A missing or localhost `APP_URL` (a new app's `.env` has
+  `http://localhost:8000`) is replaced with the web URL; set the real one.
+- Env file read as Laravel Rust reads it (dotenvy: first value wins, `$VAR`
+  expands). `LOG_FORMAT=json` unless set. `SERVER_HOST`/`SERVER_PORT` are the
+  image's. `VITE_*` values go to the frontend build: never secrets.
+- `src/app.rs` needs `middleware.trust_proxies(["10.0.0.0/8"])`.
+- App needs the Cargo features of what it links: `database-postgres`,
+  `redis`, `sqs` (+ `QUEUE_CONNECTION=sqs`), `ses`, `s3`. AWS uses the task role;
+  linking a queue, email, or bucket sets `AWS_DEFAULT_REGION` to the deploy region.
+- Default frontend build is npm (`npm ci && npm run build`); pnpm/Yarn/Bun:
+  set `config.rust.assets`.
+- `queue: true` also works for PHP apps (`php artisan queue:work`).
+
 ## Load balancer (web and reverb)
 
 Secure by default, nothing to configure: TLS 1.2+ on the https listener, only
