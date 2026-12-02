@@ -30,7 +30,7 @@ vi.mock('../../../../.sst/platform/src/components/aws/aurora.js', () => ({ Auror
 vi.mock('../../../../.sst/platform/src/components/aws/bucket.js', () => ({ Bucket: sst.Bucket }));
 vi.mock('../../../../.sst/platform/src/components/secret.js', () => ({ Secret: class {} }));
 
-import { applyRustLinkedResourcesEnv, buildDatabaseUrl, buildRedisUrl, encodeUrlPart } from '../src/rust-env';
+import { applyRustLinkedResourcesEnv, buildDatabaseUrl, buildRedisUrl, encodeUrlPart, warnAboutRedisClusterMode } from '../src/rust-env';
 import { buildLinkedEnvironment } from '../src/links';
 
 const resolve = <T>(value: Output<T>) => new Promise<T>((done) => value.apply((result) => { done(result); }));
@@ -151,5 +151,20 @@ describe('applyRustLinkedResourcesEnv', () => {
       DATABASE_URL: 'postgres://postgres:p%40ss%23w%2Frd@db.internal:5432/app',
       DB_MAX_CONNECTIONS: '20',
     });
+  });
+});
+
+describe('warnAboutRedisClusterMode', () => {
+  it('warns about a Redis in cluster mode, which the queue worker of Laravel Rust fails with', async () => {
+    const pulumi = await import('@pulumi/pulumi');
+    const warn = vi.spyOn(pulumi.log, 'warn').mockResolvedValue();
+
+    warnAboutRedisClusterMode({ nodes: { cluster: { clusterEnabled: output(true) } } });
+    warnAboutRedisClusterMode({ nodes: { cluster: { clusterEnabled: output(false) } } });
+    warnAboutRedisClusterMode({});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('cluster: false');
   });
 });

@@ -29,7 +29,7 @@ Laravel Rust is in beta, and so is this support: releases of the framework befor
 
 The image is built from the app's source, so there's nothing to build on your machine first. `Dockerfile.rust` has three stages:
 
-- The frontend: `npm ci && npm run build` when `package.json` has a `build` script, on Node.js 24 (`npm install` without a `package-lock.json`). With pnpm, Yarn, or Bun, set `config.rust.assets` to your build command.
+- The frontend: `npm ci && npm run build` when `package.json` has a `build` script, on Node.js 24 (`npm install` without a `package-lock.json`). With pnpm, Yarn, or Bun, set `config.rust.assets` to your build command. The install runs in the image, from the app folder only: a `file:` dependency outside it can't be installed there. It installs every dependency in `package.json`, `sst` and this package included.
 - The binary: `cargo build --release` on Rust 1.100, with `--locked` when there is a `Cargo.lock`. The binary is the package's `default-run`, or else its `name`, as `cargo run` picks it, and it's installed as `app`.
 - The image the containers run: Debian with the binary, `public/` (with the frontend build), `resources/views/`, `bootstrap/`, and the folders of `storage/`, without what a local copy wrote in them. Not the source code.
 
@@ -144,7 +144,25 @@ Laravel Rust connects with URLs, so linked resources set these:
 
 The app needs the matching Cargo feature of `laravel-rust`: `database-postgres` or `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. AWS services use the task's IAM role: Laravel Rust's AWS clients find its credentials themselves when `AWS_ACCESS_KEY_ID` is empty or unset, as in a new app's `.env`. With a queue, an email identity, or a bucket linked, `AWS_DEFAULT_REGION` is set to the region you deploy to, over the env file's: Laravel Rust takes it over the one the AWS SDK finds, and a new app's `.env` sets `us-east-1`. Set it with `envFrom` to use another region. To queue jobs in SQS, also set `QUEUE_CONNECTION=sqs`.
 
-`REDIS_URL` names database 0: `sst.aws.Redis` runs in cluster mode by default, which only has database 0, so Laravel Rust's cache uses it too instead of `REDIS_CACHE_DB`. With more than one node (`cluster: { nodes: 2 }` or more), configure a cluster connection in `src/config/redis.rs`.
+Create the Redis with `cluster: false`. `sst.aws.Redis` runs in cluster mode by default, where a command may only use keys of one hash slot, and Laravel Rust's queue worker reads its restart signal and paused queues in one command: in cluster mode, that fails on every poll (`CrossSlot`), so the worker logs a warning each time, and `queue:restart` and paused queues don't reach it. It still takes jobs. The deploy warns about it.
+
+```ts
+const redis = new sst.aws.Redis("MyRedis", { vpc, cluster: false });
+```
+
+ElastiCache can't turn cluster mode off on an existing Redis, so for one that already runs in cluster mode, create a new one under another name (`new sst.aws.Redis("MyRedisNoCluster", { vpc, cluster: false })`), which replaces it with an empty one.
+
+`REDIS_URL` names database 0, so the cache uses it too, instead of the `REDIS_CACHE_DB` of a new app's `.env`.
+
+Turn on long polling for an SQS queue. Laravel Rust's worker doesn't ask for it, so SQS uses the queue's wait time, which `sst.aws.Queue` leaves at 0: each poll then asks only some of SQS's servers, often finds nothing in a queue with few messages, and the worker sleeps before the next one. In a test deploy, jobs waited up to a minute that way, and were taken at once with long polling:
+
+```ts
+const queue = new sst.aws.Queue("Jobs", {
+  transform: { queue: { receiveWaitTimeSeconds: 20 } },
+});
+```
+
+A worker of several queues waits on each queue in turn, up to that long, when it's empty.
 
 `envFrom` adds or overrides variables, as for a PHP app. See [Linking Resources](linking-resources.md).
 

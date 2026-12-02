@@ -1,4 +1,4 @@
-import { all, Output, output, secret } from '@pulumi/pulumi';
+import { all, log, Output, output, secret } from '@pulumi/pulumi';
 import type { Input } from '@pulumi/pulumi';
 import { Aurora, Bucket, Email, Mysql, Postgres, Queue, Redis } from './sst-platform.js';
 import type { EnvCallback, EnvCallbacks } from './laravel-env.js';
@@ -109,6 +109,24 @@ function applyPlanetScaleEnv(database: PlanetScaleProperties): EnvType {
     : { 'ssl-mode': 'VERIFY_IDENTITY', 'ssl-ca': path })));
 }
 
+/**
+ * `sst.aws.Redis` runs in cluster mode by default, where a command may only
+ * use keys of one hash slot. Laravel Rust's queue worker reads the restart
+ * signal and the paused queues with one MGET, so in cluster mode it logs a
+ * warning on every poll, and `queue:restart` and paused queues don't reach it.
+ */
+export function warnAboutRedisClusterMode(redis: unknown): void {
+  const cluster = (redis as { nodes?: { cluster?: { clusterEnabled?: Input<boolean> } } }).nodes?.cluster;
+
+  if (cluster?.clusterEnabled !== undefined) {
+    output(cluster.clusterEnabled).apply((enabled) => {
+      if (enabled) {
+        log.warn('A Redis in cluster mode is linked: Laravel Rust\'s queue worker reads its restart signal and paused queues with one command over several keys, which cluster mode refuses (CrossSlot), so it logs a warning on every poll and `queue:restart` and paused queues don\'t reach it. Create it with `cluster: false`: new sst.aws.Redis("MyRedis", { vpc, cluster: false }).');
+      }
+    });
+  }
+}
+
 function isDatabase(link: unknown): link is Postgres | Mysql | Aurora {
   return link instanceof Postgres || link instanceof Mysql || link instanceof Aurora;
 }
@@ -137,6 +155,7 @@ export function applyRustLinkedResourcesEnv(links: unknown[], callbacks?: EnvCal
 
       merge(values, link instanceof Mysql ? callbacks?.mysql : callbacks?.postgres, link);
     } else if (link instanceof Redis) {
+      warnAboutRedisClusterMode(link);
       merge({
         REDIS_URL: secret(all([link.host, link.port, link.username, link.password]).apply(([host, port, username, password]) =>
           buildRedisUrl({ host, port, username, password }))),

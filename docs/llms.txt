@@ -143,6 +143,11 @@ const app = new LaravelService("MyApp", {
   expands). `LOG_FORMAT=json` unless set. `SERVER_HOST`/`SERVER_PORT` are the
   image's. `VITE_*` values go to the frontend build: never secrets.
 - `src/app.rs` needs `middleware.trust_proxies(["10.0.0.0/8"])`.
+- Redis for Laravel Rust: `new sst.aws.Redis("MyRedis", { vpc, cluster: false })`;
+  cluster mode (SST's default) makes the worker's restart/pause check fail
+  with CrossSlot on every poll.
+- SQS for Laravel Rust: long polling, `new sst.aws.Queue("Jobs", { transform:
+  { queue: { receiveWaitTimeSeconds: 20 } } })`; otherwise jobs can wait.
 - App needs the Cargo features of what it links: `database-postgres`,
   `redis`, `sqs` (+ `QUEUE_CONNECTION=sqs`), `ses`, `s3`. AWS uses the task role;
   linking a queue, email, or bucket sets `AWS_DEFAULT_REGION` to the deploy region.
