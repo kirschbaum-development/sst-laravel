@@ -61,7 +61,8 @@
         // balancer address (http only), which the app gets as APP_URL.
         // domain: {
         //   // Same-account Route53 is automatic. For Cloudflare use
-        //   // `dns: sst.cloudflare.dns()`. For manual DNS use `dns: false`.
+        //   // `dns: sst.cloudflare.dns()`. To add the DNS records yourself, use
+        //   // `dns: false` with `cert`, the ARN of a validated ACM certificate.
         //   name: $app.stage === "production"
         //     ? "example.com"
         //     : `${$app.stage}.example.com`,

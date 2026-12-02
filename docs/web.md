@@ -23,6 +23,26 @@ const app = new LaravelService('MyLaravelApp', {
 
 Without a `domain`, you can use the load balancer address for testing (http only). Check all the `web` options in the [API reference](api.md#web).
 
+### DNS you manage yourself
+
+`dns: sst.cloudflare.dns()` needs a Cloudflare API token in the deploy's environment. To add the DNS records yourself instead (another DNS provider, or Cloudflare without a token):
+
+1. Request an ACM certificate for the domain, in the region you deploy to: `aws acm request-certificate --domain-name app.example.com --validation-method DNS`.
+2. Add the validation CNAME it shows (`aws acm describe-certificate`) at your DNS provider, and wait for the certificate to be issued.
+3. Pass the certificate with `dns: false`:
+
+   ```js
+   web: {
+     domain: {
+       name: 'app.example.com',
+       cert: 'arn:aws:acm:us-east-1:123456789012:certificate/...',
+       dns: false,
+     },
+   },
+   ```
+
+4. Point the domain at the load balancer with a CNAME to its DNS name: the `url` a deploy without the domain printed, or `aws elbv2 describe-load-balancers --query 'LoadBalancers[].DNSName'`. On Cloudflare, make it DNS only (not proxied), so the load balancer serves the certificate. `npx sst-laravel deploy` ends by checking `/up` on the domain, and reports the app as not ready while the domain doesn't resolve, so add the record as soon as the load balancer exists.
+
 ## Container size
 
 Instead of raw `cpu`/`memory` numbers, you can pick a size: `small` (0.5 vCPU / 1 GB), `medium` (1 vCPU / 2 GB), or `large` (2 vCPU / 4 GB). Setting `cpu` or `memory` directly wins over `size`.

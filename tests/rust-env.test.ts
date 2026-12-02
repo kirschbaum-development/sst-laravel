@@ -167,4 +167,16 @@ describe('warnAboutRedisClusterMode', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('cluster: false');
   });
+
+  it('skips the check in sst dev, where nodes.cluster throws', () => {
+    const devRedis = {
+      nodes: {
+        get cluster(): never {
+          throw new Error('Cannot access `nodes.cluster` in dev mode.');
+        },
+      },
+    };
+
+    expect(() => warnAboutRedisClusterMode(devRedis)).not.toThrow();
+  });
 });

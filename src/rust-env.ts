@@ -114,9 +114,18 @@ function applyPlanetScaleEnv(database: PlanetScaleProperties): EnvType {
  * use keys of one hash slot. Laravel Rust's queue worker reads the restart
  * signal and the paused queues with one MGET, so in cluster mode it logs a
  * warning on every poll, and `queue:restart` and paused queues don't reach it.
+ *
+ * In `sst dev`, `nodes.cluster` throws (the Redis is a local one), so there's
+ * nothing to check.
  */
 export function warnAboutRedisClusterMode(redis: unknown): void {
-  const cluster = (redis as { nodes?: { cluster?: { clusterEnabled?: Input<boolean> } } }).nodes?.cluster;
+  let cluster: { clusterEnabled?: Input<boolean> } | undefined;
+
+  try {
+    cluster = (redis as { nodes?: { cluster?: { clusterEnabled?: Input<boolean> } } }).nodes?.cluster;
+  } catch {
+    return;
+  }
 
   if (cluster?.clusterEnabled !== undefined) {
     output(cluster.clusterEnabled).apply((enabled) => {
