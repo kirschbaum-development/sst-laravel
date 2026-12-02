@@ -5,25 +5,43 @@
 [Laravel Rust](https://laravel.com/rust) is Laravel's full-stack framework written in Rust. SST Laravel deploys a Laravel Rust app the way it deploys a PHP one: a web service, workers, and the AWS resources it links to, on Fargate in your own account. Set `type: "rust"`:
 
 ```ts
-const database = new sst.aws.Postgres("MyDB", { vpc });
+// sst.config.ts
+const vpc = new sst.aws.Vpc("RustVpc");
+const database = new sst.aws.Postgres("RustDB", { vpc });
+const jobs = new sst.aws.Queue("Jobs");
 
-const app = new LaravelService("MyApp", {
+const app = new LaravelService("Laravel-Rust-App", {
   type: "rust",
   vpc,
-  link: [database],
+  link: [database, jobs],
   config: {
     environment: { file: `.env.${$app.stage}` },
     deployment: { script: "infra/deploy.sh" },
   },
-  web: {
-    domain: "app.example.com",
-    scheduler: true,
-  },
-  workers: [{ name: "queue", queue: true }],
+  web: { domain: "app.example.com" },
+  workers: [{ name: "queue", queue: true, scheduler: true }],
 });
 ```
 
 `npx sst-laravel init` writes a similar setup when it finds a Laravel Rust app (a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`): a linked Postgres, the web service without a domain, a `queue` worker that runs the queue worker and the scheduler, and an `infra/deploy.sh` that runs the migrations when a web container starts (see [Migrations](#migrations)).
+
+## Get started with your agent
+
+Start in your Laravel Rust app (the folder with `Cargo.toml`) and paste this into your coding agent:
+
+```text
+Fetch and follow the instructions at https://cdn.jsdelivr.net/npm/@kirschbaum-development/sst-laravel/docs/agent-setup.md to set up and deploy this Laravel app with SST Laravel.
+```
+
+It's the same prompt as for a PHP app. The agent recognizes a Laravel Rust app and tells you that the support is experimental. Then it installs the package and the [SST Laravel skill](../resources/boost/skills/sst-laravel/SKILL.md), checks your machine and AWS access, and looks at what your app needs: its database, queues, scheduled tasks, and the Cargo features of `laravel-rust`.
+
+Before it changes anything, it shows you a plan: what it will create in AWS and the monthly cost, how the deploy works (the first build compiles every crate), and how to remove it. It asks what only you can decide, such as whether to add a database and where to keep your environment variables, and waits for your yes. Then it:
+
+- runs `npx sst-laravel init` and trims what it writes to the plan, such as running the queue worker and the scheduler in the web container instead of a worker container
+- creates the stage's env file, with a new `APP_KEY` from `cargo run -- key:generate --show` that it never prints
+- trusts the load balancer in `src/app.rs`, and adds the Cargo features the linked resources need
+- creates a Redis with `cluster: false`, and an SQS queue with long polling, when the plan has them
+- deploys a `dev` stage, checks the live `/up` endpoint, and offers to move your deploys to CI
 
 ## How the app is built
 
