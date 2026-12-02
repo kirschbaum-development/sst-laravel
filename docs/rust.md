@@ -150,7 +150,12 @@ Create the Redis with `cluster: false`. `sst.aws.Redis` runs in cluster mode by 
 const redis = new sst.aws.Redis("MyRedis", { vpc, cluster: false });
 ```
 
-ElastiCache can't turn cluster mode off on an existing Redis. When the cache uses one that already runs in cluster mode, create a new one under another name (`new sst.aws.Redis("MyRedisNoCluster", { vpc, cluster: false })`), which replaces it with an empty one. Adding `cluster: false` to the existing one fails the deploy. On a stage that retains its resources (`removal: "retain"`, as `init` sets for `production`), the old Redis stays in the account, and keeps costing money, until you delete it.
+ElastiCache can't turn cluster mode off on an existing Redis: adding `cluster: false` to it fails the deploy. When the cache uses one that already runs in cluster mode, move to a new one in two deploys:
+
+1. Add the new Redis next to the old one, under another name, and link the new one instead: `new sst.aws.Redis("MyRedisNoCluster", { vpc, cluster: false })`. Deploy and check the app. The new one starts empty.
+2. Remove the old declaration and deploy again, which deletes the old Redis and its data.
+
+Renaming the Redis in one step does both at once. `removal: "retain"`, which `init` sets for `production`, doesn't keep a Redis: SST only retains databases, buckets, tables, and the VPC that way (`retain-all` keeps everything).
 
 `REDIS_URL` names database 0, so the cache uses it too, instead of the `REDIS_CACHE_DB` of a new app's `.env`.
 

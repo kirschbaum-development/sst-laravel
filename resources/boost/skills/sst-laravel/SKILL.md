@@ -86,13 +86,20 @@ What changes in the steps of this guide:
 - **Inspect** `Cargo.toml` (the features of `laravel-rust`), `.env.example`, `src/app.rs` (middleware and the health route), `src/routes/`, and `src/config/`, instead of `composer.json`, `bootstrap/app.php`, and `routes/`.
 - **Build.** Skip `composer install` and `npm run build`: the image compiles the binary and builds the frontend from the source. The first build compiles every crate, about five minutes for a new app and longer for a bigger one; say so in the plan. The binary is cross-compiled for the containers, so an ARM machine doesn't compile Rust under emulation.
 - **Plan.** The web container runs the app's binary instead of PHP and nginx, at the same cost. Background work is `queue: true` (or `queue: { connection, queues, concurrency }`) and `scheduler: true`, in `web` or a `workers` entry; there is no Horizon.
-- **Linked resources** set `DATABASE_URL`, `REDIS_URL`, `SQS_QUEUE`, and the other variables in `docs/rust.md#linked-resources`, instead of `DB_*` and `REDIS_*`. Each needs its Cargo feature of `laravel-rust`: `database-postgres`, `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. When one is missing from `Cargo.toml`, adding it is part of the plan. Create a Redis with `cluster: false` (when it's the cache store, cluster mode breaks the queue worker's restart and pause signals). An existing Redis in cluster mode can't be switched: adding `cluster: false` fails the deploy, and the fix, a new Redis under another name, loses its data, so ask the user first. Create an SQS queue with long polling (`transform: { queue: { receiveWaitTimeSeconds: 20 } }`); jobs in SQS also need `QUEUE_CONNECTION=sqs`.
-- **Environment.** `cargo run -- key:generate --show` prints a new key (it compiles the app the first time). Write it into the stage file without printing it:
+- **Linked resources** set `DATABASE_URL`, `REDIS_URL`, `SQS_QUEUE`, and the other variables in `docs/rust.md#linked-resources`, instead of `DB_*` and `REDIS_*`. Each needs its Cargo feature of `laravel-rust`: `database-postgres`, `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. When one is missing from `Cargo.toml`, adding it is part of the plan. Create a Redis with `cluster: false` (when it's the cache store, cluster mode breaks the queue worker's restart and pause signals). An existing Redis in cluster mode can't be switched: adding `cluster: false` fails the deploy. Moving to a new Redis loses the old one's data, so ask the user first, then follow `docs/rust.md` (Linked resources): add the new one next to the old one, and remove the old one in a later deploy the user approves. `removal: "retain"` doesn't keep a Redis. Create an SQS queue with long polling (`transform: { queue: { receiveWaitTimeSeconds: 20 } }`); jobs in SQS also need `QUEUE_CONNECTION=sqs`.
+- **Environment.** Keep an `APP_KEY` the stage file already has: a new one makes the stage's sessions and encrypted data unreadable. When it has none, `cargo run -- key:generate --show` prints a new key (it compiles the app the first time). Write it into the stage file without printing it:
 
   ```bash
-  KEY="$(cargo run -q -- key:generate --show 2>/dev/null)" && [ -n "$KEY" ] \
-    && { grep -v '^APP_KEY=' .env.dev; printf 'APP_KEY=%s\n' "$KEY"; } > .env.dev.tmp && mv .env.dev.tmp .env.dev
+  if ! grep -Eq '^APP_KEY="?base64:' .env.dev; then
+    KEY="$(cargo run -q -- key:generate --show)" && case "$KEY" in base64:*) ;; *) false ;; esac \
+      && TMP="$(umask 077 && mktemp .env.dev.XXXXXX)" \
+      && { grep -v '^APP_KEY=' .env.dev; printf 'APP_KEY=%s\n' "$KEY"; } > "$TMP" \
+      && cat "$TMP" > .env.dev
+    rm -f "${TMP:-}"
+  fi
   ```
+
+  It does nothing when there's a key. Compile errors still show (the key goes to stdout only), the temporary file is private, and `.env.dev` keeps its permissions.
 
   Don't use `laravel key:generate`: the `laravel` on the PATH may be Laravel's PHP installer, which has no such command. Leave a local `APP_URL` as it is: the containers get the web service's URL, and `doctor`'s warning about it can wait for a domain. Keep `LOG_CHANNEL=stderr`, as a new app's `.env.example` has it; the logs go to CloudWatch as JSON (`LOG_FORMAT=json`). With a linked database, leave out `DB_CONNECTION` and `DATABASE_URL`, which it sets (`doctor` then shows the database driver as not set, which is expected); without one, see the no-database option in [Database choices](#database-choices). Leave out `REDIS_URL` and the other variables linked resources set. Without a linked Redis, remove `REDIS_URL` unless a driver uses a Redis elsewhere. The empty `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of `.env.example` can stay: empty, the app uses the task's IAM role.
 - **Trusted proxies** go in `src/app.rs`: `middleware.trust_proxies(["10.0.0.0/8"])`. The load balancer checks `/up`, which needs `.health("/up")` in the routing, as a new app has.
@@ -179,7 +186,7 @@ npx sst-laravel init
 
 If `init` asks to install this skill and the skill is already active, decline the duplicate installation.
 
-For a PHP app, `init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. For a Laravel Rust app it writes more; see [Laravel Rust apps](#laravel-rust-apps-experimental). It names the app after the composer project or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
+For a PHP app, `init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. For a Laravel Rust app it writes more; see [Laravel Rust apps](#laravel-rust-apps-experimental). It names the app after the composer project (or a Laravel Rust app's `Cargo.toml` package) or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
 
 ### Set up the environment
 

@@ -28,7 +28,7 @@ Without a `domain`, you can use the load balancer address for testing (http only
 `dns: sst.cloudflare.dns()` needs a Cloudflare API token in the deploy's environment. To add the DNS records yourself instead (another DNS provider, or Cloudflare without a token):
 
 1. Request an ACM certificate for the domain, in the region you deploy to (the load balancer's): `aws acm request-certificate --domain-name app.example.com --validation-method DNS --region us-east-1`. It prints the certificate's ARN.
-2. Read the validation record with `aws acm describe-certificate --certificate-arn <arn> --region us-east-1 --query 'Certificate.DomainValidationOptions[0].ResourceRecord'`, add it at your DNS provider as a CNAME (on Cloudflare, DNS only), and wait for the certificate to be issued: `aws acm wait certificate-validated --certificate-arn <arn> --region us-east-1`.
+2. Read the validation record with `aws acm describe-certificate --certificate-arn <arn> --region us-east-1 --query 'Certificate.DomainValidationOptions[0].ResourceRecord'`, (if it's empty, run it again a few seconds later), add it at your DNS provider as a CNAME (on Cloudflare, DNS only), and wait for the certificate to be issued: `aws acm wait certificate-validated --certificate-arn <arn> --region us-east-1`.
 3. Pass the certificate with `dns: false`:
 
    ```js
