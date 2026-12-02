@@ -33,7 +33,7 @@ export const errorsQuery = (limit: number) => `fields @timestamp, @log, @logStre
 | parse @message /\\[object\\] \\((?<tclass>[^(]+)\\(code/
 | parse @message / at (?<tfile>\\/[^ ]+:\\d+)\\)/
 | parse @message /(?<pclass>PHP Fatal error|PHP Parse error): +(?<pmessage>.+) in (?<pfile>\\/[^ ]+ on line \\d+|\\/[^ ]+:\\d+)/
-| parse @message /"level":"(?<rlevel>error)"/
+| parse @message /"level":\\s*"(?<rlevel>error)"/
 | fields coalesce(message, tmessage, pmessage) as errorMessage
 | fields coalesce(context.exception.class, error.type, tclass, pclass) as errorClass
 | fields coalesce(errorClass, errorMessage) as errorKey
