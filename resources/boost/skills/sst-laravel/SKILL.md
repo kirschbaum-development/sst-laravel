@@ -87,19 +87,23 @@ What changes in the steps of this guide:
 - **Build.** Skip `composer install` and `npm run build`: the image compiles the binary and builds the frontend from the source. The first build compiles every crate, about five minutes for a new app and longer for a bigger one; say so in the plan. The binary is cross-compiled for the containers, so an ARM machine doesn't compile Rust under emulation.
 - **Plan.** The web container runs the app's binary instead of PHP and nginx, at the same cost. Background work is `queue: true` (or `queue: { connection, queues, concurrency }`) and `scheduler: true`, in `web` or a `workers` entry; there is no Horizon.
 - **Linked resources** set `DATABASE_URL`, `REDIS_URL`, `SQS_QUEUE`, and the other variables in `docs/rust.md#linked-resources`, instead of `DB_*` and `REDIS_*`. Each needs its Cargo feature of `laravel-rust`: `database-postgres`, `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. When one is missing from `Cargo.toml`, adding it is part of the plan. Create a Redis with `cluster: false` (when it's the cache store, cluster mode breaks the queue worker's restart and pause signals). An existing Redis in cluster mode can't be switched: adding `cluster: false` fails the deploy. Moving to a new Redis loses the old one's data, so ask the user first, then follow `docs/rust.md` (Linked resources): add the new one next to the old one, and remove the old one in a later deploy the user approves. `removal: "retain"` doesn't keep a Redis. Create an SQS queue with long polling (`transform: { queue: { receiveWaitTimeSeconds: 20 } }`); jobs in SQS also need `QUEUE_CONNECTION=sqs`.
-- **Environment.** Keep an `APP_KEY` the stage file already has: a new one makes the stage's sessions and encrypted data unreadable. When it has none, `cargo run -- key:generate --show` prints a new key (it compiles the app the first time). Write it into the stage file without printing it:
+- **Environment.** Keep an `APP_KEY` the stage file already has: a new one makes the stage's sessions and encrypted data unreadable. A stage file just copied from `.env.example` has an empty `APP_KEY=` line; fill it with a key from `cargo run -- key:generate --show` (it compiles the app the first time), without printing it:
 
   ```bash
-  if ! grep -Eq '^APP_KEY="?base64:' .env.dev; then
-    KEY="$(cargo run -q -- key:generate --show)" && case "$KEY" in base64:*) ;; *) false ;; esac \
-      && TMP="$(umask 077 && mktemp .env.dev.XXXXXX)" \
-      && { grep -v '^APP_KEY=' .env.dev; printf 'APP_KEY=%s\n' "$KEY"; } > "$TMP" \
-      && cat "$TMP" > .env.dev
-    rm -f "${TMP:-}"
+  if [ "$(grep -c '^APP_KEY=' .env.dev)" = 1 ] && grep -qx 'APP_KEY=' .env.dev; then
+    (
+      set -e
+      key="$(cargo run -q -- key:generate --show)"
+      case "$key" in base64:*) ;; *) echo "key:generate printed no key; .env.dev is unchanged" >&2; exit 1 ;; esac
+      tmp="$(umask 077 && mktemp .env.dev.XXXXXX)"
+      trap 'rm -f "$tmp"' EXIT
+      sed "s|^APP_KEY=\$|APP_KEY=$key|" .env.dev > "$tmp"
+      mv "$tmp" .env.dev
+    )
   fi
   ```
 
-  It does nothing when there's a key. Compile errors still show (the key goes to stdout only), the temporary file is private, and `.env.dev` keeps its permissions.
+  It only fills a single empty `APP_KEY=` line and leaves any other value alone. Compile errors show, and on any failure it exits nonzero with `.env.dev` unchanged. It replaces the file in one step, from a private copy, so `.env.dev` ends up readable only by its owner.
 
   Don't use `laravel key:generate`: the `laravel` on the PATH may be Laravel's PHP installer, which has no such command. Leave a local `APP_URL` as it is: the containers get the web service's URL, and `doctor`'s warning about it can wait for a domain. Keep `LOG_CHANNEL=stderr`, as a new app's `.env.example` has it; the logs go to CloudWatch as JSON (`LOG_FORMAT=json`). With a linked database, leave out `DB_CONNECTION` and `DATABASE_URL`, which it sets (`doctor` then shows the database driver as not set, which is expected); without one, see the no-database option in [Database choices](#database-choices). Leave out `REDIS_URL` and the other variables linked resources set. Without a linked Redis, remove `REDIS_URL` unless a driver uses a Redis elsewhere. The empty `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of `.env.example` can stay: empty, the app uses the task's IAM role.
 - **Trusted proxies** go in `src/app.rs`: `middleware.trust_proxies(["10.0.0.0/8"])`. The load balancer checks `/up`, which needs `.health("/up")` in the routing, as a new app has.
