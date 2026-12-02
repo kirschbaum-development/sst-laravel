@@ -4,6 +4,7 @@ import { EXIT_ATTENTION, EXIT_ERROR, EXIT_OK, exitAfterOutput, exitWithError, in
 import { InsightsRow, insightsLogGroup, insightsTimeToIso, runInsightsQuery } from '../utils/insights.js';
 import { taskIdFromStream } from '../utils/log-events.js';
 import { LogSource, selectLogSources } from '../utils/log-sources.js';
+import { detectRuntime } from '../utils/project.js';
 import { resolveStageLogs } from '../utils/stage-logs.js';
 import { formatWindow, resolveTimeWindow } from '../utils/time.js';
 
@@ -22,20 +23,22 @@ interface LogsErrorsOptions {
  * Groups the error lines of the window, from JSON Laravel logs (Monolog's
  * `level`, `level_name`, `message`, `context.exception`), text Laravel logs
  * (`[time] env.ERROR: message {"exception":"[object] (Class(code: 0): ... at
- * /path:line)`), and PHP fatal errors. An error with an exception is keyed
- * by its class and the file that threw it; one without, by its message.
+ * /path:line)`), PHP fatal errors, and Laravel Rust's JSON logs
+ * (`"level":"error"`, `message`, `error.type`, `error.location`). An error
+ * with an exception (or a Rust error type) is keyed by its class and the
+ * file that threw it; one without, by its message.
  */
 export const errorsQuery = (limit: number) => `fields @timestamp, @log, @logStream
-| filter level >= 400 or @message like /\\.(ERROR|CRITICAL|ALERT|EMERGENCY): / or @message like /PHP (Fatal|Parse) error/
+| filter level >= 400 or level = "error" or @message like /\\.(ERROR|CRITICAL|ALERT|EMERGENCY): / or @message like /PHP (Fatal|Parse) error/
 | parse @message /^\\[[^\\]]+\\] [^.\\s]+\\.(?<tlevel>[A-Z]+): (?<tmessage>[^{]*)/
 | parse @message /\\[object\\] \\((?<tclass>[^(]+)\\(code/
 | parse @message / at (?<tfile>\\/[^ ]+:\\d+)\\)/
 | parse @message /(?<pclass>PHP Fatal error|PHP Parse error): +(?<pmessage>.+) in (?<pfile>\\/[^ ]+ on line \\d+|\\/[^ ]+:\\d+)/
 | fields coalesce(message, tmessage, pmessage) as errorMessage
-| fields coalesce(context.exception.class, tclass, pclass) as errorClass
+| fields coalesce(context.exception.class, error.type, tclass, pclass) as errorClass
 | fields coalesce(errorClass, errorMessage) as errorKey
-| fields coalesce(context.exception.file, tfile, pfile) as errorFile
-| fields coalesce(level_name, tlevel, "CRITICAL") as errorLevel
+| fields coalesce(context.exception.file, error.location, tfile, pfile) as errorFile
+| fields coalesce(level_name, tlevel, toupper(level), "CRITICAL") as errorLevel
 | stats count(*) as count, min(@timestamp) as firstSeen, max(@timestamp) as lastSeen, latest(errorClass) as class, latest(errorMessage) as lastMessage, latest(@log) as lastLog, latest(@logStream) as lastStream by errorKey, errorFile, errorLevel
 | sort count desc
 | limit ${limit}`;
@@ -162,7 +165,8 @@ export const logsErrorsCommand = new Command('logs:errors')
       } else {
         console.log(`${total} error${total === 1 ? '' : 's'} in ${groups.length} group${groups.length === 1 ? '' : 's'} from ${formatWindow(window)}${truncated ? ` (the top ${limit}; raise --limit for more)` : ''}:`);
         formatErrorGroups(groups).forEach((line) => console.log(line));
-        console.log(`Full lines: npx sst-laravel logs --stage ${options.stage ?? '<stage>'} --no-follow --start ${new Date(window.start).toISOString()} --end ${new Date(window.end).toISOString()} --filter '?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`);
+        const filter = detectRuntime(process.cwd()) === 'rust' ? `'{ $.level = "error" }'` : `'?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`;
+        console.log(`Full lines: npx sst-laravel logs --stage ${options.stage ?? '<stage>'} --no-follow --start ${new Date(window.start).toISOString()} --end ${new Date(window.end).toISOString()} --filter ${filter}`);
       }
 
       await exitAfterOutput(groups.length > 0 ? EXIT_ATTENTION : EXIT_OK);
