@@ -87,7 +87,7 @@ Creates a new Laravel component for deploying Laravel applications to AWS Fargat
 ### `type`
 - **Type:** `'php' | 'rust'`
 - **Default:** `'php'`
-- **Description:** What the app is written in: `php` for Laravel, or `rust` for [Laravel Rust](https://laravel.com/rust). A Laravel Rust app is built from its source in the image (`cargo build --release` and the frontend build), and runs its binary as the web server, queue worker, and scheduler. See `config.rust` and [Laravel Rust](rust.md). A plain string, not an `Input`. With `rust`, `config.php`, `config.opcache`, `config.phpExtensions`, `config.environment.inImage`, `horizon`, and `web.accessLogs` are errors.
+- **Description:** What the app is written in: `php` for Laravel, or `rust` for [Laravel Rust](https://laravel.com/rust) (experimental). A Laravel Rust app is built from its source in the image (`cargo build --release` and the frontend build), and runs its binary as the web server, queue worker, and scheduler. See `config.rust` and [Laravel Rust](rust.md). A plain string, not an `Input`. With `rust`, `config.php`, `config.opcache`, `config.phpExtensions`, `config.environment.inImage`, `horizon`, and `web.accessLogs` are errors.
 
 ```ts
 new LaravelService("MyApp", {

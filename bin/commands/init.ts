@@ -154,6 +154,7 @@ export const initCommand = new Command('init')
 
       if (rust) {
         console.log('Found a Laravel Rust app: the containers build and run its binary.');
+        console.log('Laravel Rust support is experimental. See node_modules/@kirschbaum-development/sst-laravel/docs/rust.md.');
       } else {
         // The image copies the local vendor folder, so it needs the PHP it was installed with.
         const phpVersion = resolvePhpVersion();
@@ -201,7 +202,9 @@ export const initCommand = new Command('init')
       console.log('\n');
       console.log('Your default configuration is set to look for a .env.{stage} file when deploying. You can customize this in the sst.config.ts file as needed.');
       console.log('\n');
-      console.log('A deploy.sh script has been created with example deployment tasks (migrations, caching, etc.). Customize it as needed.');
+      console.log(rust
+        ? 'infra/deploy.sh runs the migrations (app migrate --force) when a web container starts. Customize it as needed.'
+        : 'A deploy.sh script has been created with example deployment tasks (migrations, caching, etc.). Customize it as needed.');
       console.log('\n');
       console.log('Run `npx sst-laravel deploy --stage {stage}` to deploy your application.');
     } catch (error) {

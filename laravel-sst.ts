@@ -730,7 +730,7 @@ export interface LaravelWorkerConfig
 export interface LaravelArgs extends ClusterArgs {
     /**
      * What the app is written in: `php` for Laravel, or `rust` for
-     * [Laravel Rust](https://laravel.com/rust). A Laravel Rust app is built
+     * [Laravel Rust](https://laravel.com/rust) (experimental). A Laravel Rust app is built
      * from its source in the image (`cargo build --release` and the frontend
      * build), and runs its binary as the web server, queue worker, and
      * scheduler. See `config.rust`. A plain string, not an `Input`.

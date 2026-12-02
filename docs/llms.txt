@@ -110,11 +110,12 @@ instructions, or RUN flags. Use absolute paths for generated config. Never put
 secrets in build arguments. Containers still run as www-data. See
 `deploying.md#customizing-the-images`.
 
-## Laravel Rust apps (`type: "rust"`)
+## Laravel Rust apps (`type: "rust"`, experimental)
 
 A folder whose `Cargo.toml` depends on `laravel-rust` (no `artisan`) is a
 Laravel Rust app; `init`, `doctor`, `command:run`, `env:push`, and `env:pull`
 detect it (`--runtime rust` from another folder). Guide: `rust.md`.
+Experimental: tell the user, and deploy a `dev` stage first.
 
 ```ts
 const app = new LaravelService("MyApp", {
@@ -194,6 +195,9 @@ itself (listeners, ports), use `advanced.loadBalancer`. Guide: `load-balancer.md
 - No migrations at startup until a persistent database exists. Without a
   database, set `SESSION_DRIVER=cookie`, `CACHE_STORE=file`,
   `QUEUE_CONNECTION=sync` so pages still load.
+- Laravel Rust instead: `APP_KEY` from `cargo run -- key:generate --show`;
+  `trust_proxies` in `src/app.rs`; no `vendor/` or `public/build` (the image
+  builds them); `.dockerignore` leaves out `target`.
 
 ## If /up is not healthy
 

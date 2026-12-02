@@ -16,7 +16,7 @@ This package deploys a full-blown infrastructure in AWS, with zero downtime depl
 
 Behind the scenes, we use the powerful PHP containers from [Serverside Up](https://serversideup.net/open-source/docker-php/).
 
-It also deploys [Laravel Rust](https://laravel.com/rust) apps: set `type: "rust"`, and the image builds the app's binary and frontend. See [Laravel Rust](rust.md).
+It also deploys [Laravel Rust](https://laravel.com/rust) apps, as an experimental feature: set `type: "rust"`, and the image builds the app's binary and frontend. See [Laravel Rust](rust.md).
 
 [Why SST Laravel](why-sst-laravel.md) explains what this setup gives you: infrastructure as code, auto-scaling, linked AWS resources, and security without long-lived AWS keys.
 
@@ -65,6 +65,8 @@ Fetch and follow the instructions at https://cdn.jsdelivr.net/npm/@kirschbaum-de
 
 The agent installs the package and the [SST Laravel skill](../resources/boost/skills/sst-laravel/SKILL.md), checks your machine and AWS access, and looks at what your app needs. If you haven't set up AWS access yet, it walks you through it. Before it changes anything, it shows you a plan: why SST Laravel, what it will create in AWS and the monthly cost, how the deploy works, and how to remove it. It asks what only you can decide, such as whether to add a database and where to keep your environment variables, and waits for your yes. Then it deploys a `dev` stage, checks the live `/up` endpoint, and offers to move your deploys to CI. It never prints secret values.
 
+The same prompt works in a [Laravel Rust](rust.md) app: the agent recognizes it, tells you the support is experimental, and sets it up with `type: "rust"`.
+
 To install or update only the skill:
 
 ```bash
@@ -85,7 +87,7 @@ The documentation also lives in [`docs/`](README.md) and ships with the npm pack
 | [Web](web.md) | The HTTP service: domain, container size, scaling, health check, HTTPS redirect, and access logs. |
 | [Workers](workers.md) | Horizon, the scheduler, and custom commands in worker containers or in the web container. |
 | [Reverb](reverb.md) | A dedicated Laravel Reverb service for WebSockets, with its own domain. |
-| [Laravel Rust](rust.md) | Deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"`: how the image is built, what runs, its environment, and linked resources. |
+| [Laravel Rust](rust.md) | Experimental: deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"`: how the image is built, what runs, its environment, and linked resources. |
 | [Load Balancer](load-balancer.md) | The secure defaults of the load balancer, the IP allowlist, and access logs in S3. |
 | [Environment Variables](environment-variables.md) | Environment files, SST secrets, `RemoteEnvVault` (AWS Secrets Manager), and the variables SST Laravel adds. |
 | [Environment File Sources](environment-file-sources.md) | Fetch the environment file from S3, 1Password, or a GitHub Actions secret before each deploy, on your machine and in CI. |

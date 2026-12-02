@@ -117,7 +117,7 @@ export function rustAppUrlCheck(content: string, source: string): CheckResult | 
   return {
     label: `APP_URL (${source})`,
     status: 'warn',
-    detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — Laravel Rust answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, but set it to the app's public URL`,
+    detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — Laravel Rust answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, so it can stay until the app has its own domain; then set it to that URL`,
   };
 }
 
@@ -375,7 +375,7 @@ export const doctorCommand = new Command('doctor')
     }
 
     if (driverContent) {
-      const db = envValue(driverContent, 'DB_CONNECTION') ?? 'not set';
+      const db = envValue(driverContent, 'DB_CONNECTION') ?? 'not set (a linked database sets it)';
       const drivers = [
         `database: ${db}`,
         `cache: ${envValue(driverContent, 'CACHE_STORE') ?? 'not set'}`,
@@ -412,7 +412,7 @@ export const doctorCommand = new Command('doctor')
             label: `APP_KEY (${driverSource})`,
             status: 'fix',
             detail: rust
-              ? `empty — run \`laravel key:generate --show\` and set APP_KEY in ${driverSource}`
+              ? `empty — run \`cargo run -- key:generate --show\` and set APP_KEY in ${driverSource}`
               : `empty — run \`php artisan key:generate --env=${stage}\``,
           });
         }

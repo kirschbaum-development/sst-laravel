@@ -1,5 +1,7 @@
 # Laravel Rust
 
+> **Experimental.** Laravel Rust support is new, and Laravel Rust itself is in beta (0.x). Options, defaults, and the image may change in a minor release of SST Laravel, and releases of the framework before 1.0 may change how an app is configured. Try it on a `dev` stage first, and pin the package version.
+
 [Laravel Rust](https://laravel.com/rust) is Laravel's full-stack framework written in Rust. SST Laravel deploys a Laravel Rust app the way it deploys a PHP one: a web service, workers, and the AWS resources it links to, on Fargate in your own account. Set `type: "rust"`:
 
 ```ts
@@ -22,8 +24,6 @@ const app = new LaravelService("MyApp", {
 ```
 
 `npx sst-laravel init` writes this setup when it finds a Laravel Rust app (a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`), along with an `infra/deploy.sh` that runs the migrations (see [Migrations](#migrations)).
-
-Laravel Rust is in beta, and so is this support: releases of the framework before 1.0 may change how an app is configured.
 
 ## How the app is built
 
