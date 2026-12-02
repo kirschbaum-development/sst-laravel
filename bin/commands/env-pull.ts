@@ -6,6 +6,8 @@ import { isInteractive } from '../utils/cli.js';
 import { findSstConfig, extractSstProjectName, extractVaultPathOptions, resolveVaultSecretPath } from '../utils/sst-config.js';
 import { pullSecrets, getSecretInfo, listAvailableStages } from '../../src/secrets-manager.js';
 import { toEnvFileContent } from '../../src/dotenv.js';
+import { toDotenvyFileContent } from '../../src/dotenvy.js';
+import { resolveRuntimeOption } from '../utils/project.js';
 
 export const envPullCommand = new Command('env:pull')
   .description('Pull environment variables from AWS Secrets Manager')
@@ -13,7 +15,8 @@ export const envPullCommand = new Command('env:pull')
   .option('-p, --path <path>', 'Secrets Manager path (default: the RemoteEnvVault path in sst.config.ts, or /{app}/{stage}/env)')
   .option('-o, --output <file>', 'Output file path (default: .env.{stage})')
   .option('-f, --force', 'Overwrite existing file without confirmation')
-  .action(async (options: { stage?: string; path?: string; output?: string; force?: boolean }) => {
+  .option('--runtime <runtime>', 'php or rust: how to write the file (default: detected from the current folder)')
+  .action(async (options: { stage?: string; path?: string; output?: string; force?: boolean; runtime?: string }) => {
     try {
       const configPath = findSstConfig();
 
@@ -105,7 +108,11 @@ export const envPullCommand = new Command('env:pull')
       }
 
       // Convert to .env format and write
-      const envContent = toEnvFileContent(secrets);
+      // Written so the app reads back exactly these values: Laravel Rust
+      // reads .env files with other rules than Laravel.
+      const envContent = resolveRuntimeOption(options.runtime, process.cwd()) === 'rust'
+        ? toDotenvyFileContent(secrets)
+        : toEnvFileContent(secrets);
       fs.writeFileSync(outputPath, envContent + '\n');
 
       console.log(`Successfully pulled ${Object.keys(secrets).length} variables to ${outputFile}`);

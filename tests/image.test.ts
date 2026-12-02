@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildImage, managedImageTransform, serializeBuildCommands, serializePhpExtensions } from '../src/image';
+import { buildImage, environmentSourceInContext, managedImageTransform, resolveAssetsArgs, serializeBuildCommands, serializePhpExtensions, serializeViteEnvironment } from '../src/image';
 import { output, type CustomResourceOptions, type Resource } from '@pulumi/pulumi';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -141,5 +141,111 @@ describe('managed image lifecycle', () => {
     managedImageTransform(undefined, { buildOnPreview: false })(args, opts, 'Image');
     expect(args).toEqual({ buildOnPreview: false });
     expect(opts.retainOnDelete).toBe(false);
+  });
+});
+
+describe('buildImage for Laravel Rust', () => {
+  const resolved = (args: unknown) => new Promise<Record<string, string>>((resolve) => output(args).apply((value) => resolve(value as Record<string, string>)));
+
+  it('builds Dockerfile.rust with the Rust build args and none of PHP', async () => {
+    const image = buildImage({
+      ...options,
+      role: 'rust',
+      confPath: '/app/.sst/laravel/conf',
+      buildCommands: ['true'],
+      rust: { binary: 'example-app', viteEnvironment: '{"VITE_A":"a"}', containerType: 'cli' },
+    });
+
+    expect(image.dockerfile).toBe('./node_modules/@kirschbaum-development/sst-laravel/Dockerfile.rust');
+    expect(await resolved(image.args)).toEqual({
+      RUST_VERSION: '1.100',
+      NODE_VERSION: '24',
+      BINARY: 'example-app',
+      ASSETS_MODE: 'auto',
+      ASSETS_COMMAND: '',
+      SST_VITE_ENV: '{"VITE_A":"a"}',
+      BUILD_COMMANDS: "/bin/sh -c 'true'",
+      CONF_PATH: '/.sst/laravel/conf',
+      CUSTOM_CONF_PATH: '/.sst/laravel/web',
+      DEPLOY_PATH: '/.sst/laravel/deploy',
+      CONTAINER_TYPE: 'cli',
+    });
+  });
+
+  it('resolves Outputs and checks the versions and the binary', async () => {
+    const args = (rust: Record<string, unknown>) => resolved(buildImage({ ...options, role: 'rust', rust: { containerType: 'web', ...rust } as any }).args);
+
+    expect(await args({ version: output('1.99'), node: output('22'), binary: output('example-app') })).toMatchObject({
+      RUST_VERSION: '1.99',
+      NODE_VERSION: '22',
+      BINARY: 'example-app',
+    });
+    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', version: '1.99; rm -rf /' } }))
+      .toThrow('config.rust.version must be a string such as "1.100", not "1.99; rm -rf /".');
+    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', binary: '../app' } }))
+      .toThrow('config.rust.binary must be a string such as "example-app"');
+    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', node: '' } })).toThrow('config.rust.node must be a string');
+  });
+});
+
+describe('resolveAssetsArgs', () => {
+  it('builds the frontend when there is a build script, skips it, or runs the given command', () => {
+    expect(resolveAssetsArgs(undefined)).toEqual({ ASSETS_MODE: 'auto', ASSETS_COMMAND: '' });
+    expect(resolveAssetsArgs(false)).toEqual({ ASSETS_MODE: 'none', ASSETS_COMMAND: '' });
+    expect(resolveAssetsArgs('npm ci && npm run build:ssr')).toEqual({ ASSETS_MODE: 'command', ASSETS_COMMAND: 'npm ci && npm run build:ssr' });
+    expect(() => resolveAssetsArgs('  ')).toThrow('config.rust.assets must be a shell command, or false');
+  });
+});
+
+describe('serializeViteEnvironment', () => {
+  it('keeps only the VITE_* variables, sorted, so the build cache key is stable', () => {
+    expect(serializeViteEnvironment({ VITE_B: 'b', APP_KEY: 'secret', VITE_A: '$a', VITE_NONE: undefined }))
+      .toBe('{"VITE_A":"$a","VITE_B":"b"}');
+  });
+});
+
+describe('environmentSourceInContext', () => {
+  it('names the env file in the build context, wherever it is in the app', () => {
+    expect(environmentSourceInContext('/app', '.env.production')).toBe('.env.production');
+    expect(environmentSourceInContext('/app', 'config/production.env')).toBe('config/production.env');
+    expect(environmentSourceInContext('/app', '/app/config/./prod.env')).toBe('config/prod.env');
+  });
+
+  it('names a file whose name starts with two dots, which is in the build context', () => {
+    expect(environmentSourceInContext('/app', '..secrets/prod.env')).toBe('..secrets/prod.env');
+  });
+
+  it('names the file a symlink points to as well', () => {
+    const app = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-env-link-')));
+    fs.mkdirSync(path.join(app, 'config'));
+    fs.writeFileSync(path.join(app, 'config/credentials'), 'APP_KEY=x\n');
+    fs.symlinkSync('config/credentials', path.join(app, '.env.production'));
+
+    expect(environmentSourceInContext(app, '.env.production')).toBe('.env.production\nconfig/credentials');
+    // A link to a file outside the app: only the link is in the context.
+    fs.symlinkSync('/etc/hostname', path.join(app, 'outside.env'));
+    expect(environmentSourceInContext(app, 'outside.env')).toBe('outside.env');
+  });
+
+  it("fails for a path the build can't name, a link's target included, without the file's contents", () => {
+    const app = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-env-newline-')));
+    fs.writeFileSync(path.join(app, 'odd\nname'), 'APP_KEY=sentinel-secret\n');
+    fs.symlinkSync('odd\nname', path.join(app, '.env.production'));
+
+    expect(() => environmentSourceInContext(app, '.env.production')).toThrow('has a line break in its path');
+    expect(() => environmentSourceInContext(app, '.env.production')).not.toThrow(/sentinel-secret/);
+  });
+
+  it('names nothing outside the build context, or without a file', () => {
+    expect(environmentSourceInContext('/app', '../secrets/.env')).toBeUndefined();
+    expect(environmentSourceInContext('/app', '/etc/app.env')).toBeUndefined();
+    expect(environmentSourceInContext('/app', undefined)).toBeUndefined();
+    expect(environmentSourceInContext('/app', '')).toBeUndefined();
+  });
+
+  it('passes it to the Laravel Rust build', async () => {
+    const image = buildImage({ ...options, role: 'rust', rust: { containerType: 'web', environmentSource: 'config/production.env' } });
+
+    expect(image.args).toMatchObject({ SST_ENV_SOURCE: 'config/production.env' });
   });
 });

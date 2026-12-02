@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import { ComponentResourceOptions, Output, rootStackResource } from '@pulumi/pulumi';
+import * as pulumiAws from '@pulumi/aws';
+import { all, ComponentResourceOptions, deferredOutput, Output, output, rootStackResource } from '@pulumi/pulumi';
 import { ClusterArgs, Component, Dns, FunctionArgs, Input, ServiceArgs } from './src/sst-platform';
 import { EnvCallback } from './src/laravel-env';
 import { RemoteEnvVault, RemoteEnvVaultArgs } from './src/laravel-env-manager';
@@ -12,8 +13,10 @@ import { EnvironmentFile, prepareEnvironmentFile } from './src/env-file';
 import { createEnvStorage, EnvStorage } from './src/env-storage';
 import { buildContainerEnvironment, buildReverbEnvironment, getAppUrl, withServiceName } from './src/environment';
 import { createEcsEventRecorder } from './src/ecs-events';
-import { stderrLogFormatter } from './src/log-format';
-import { buildImage, managedImageTransform } from './src/image';
+import { rustLogFormat, stderrLogFormatter } from './src/log-format';
+import { buildImage, environmentSourceInContext, managedImageTransform, serializeViteEnvironment } from './src/image';
+import { resolveRuntime, Runtime } from './src/runtime';
+import { rustTaskDefinition, updateContainerDefinitions } from './src/rust-task-definition';
 import { linkResources } from './src/links';
 import { buildLoadBalancerHardening } from './src/load-balancer-transforms';
 import { ClusterNetwork, resolveClusterNetwork, withContainerNetwork } from './src/network';
@@ -72,6 +75,15 @@ interface SharedServiceArgs {
     environmentFile?: EnvironmentFile;
     /** Where ECS reads the environment from, unless the images carry it. */
     environmentStorage?: EnvStorage;
+    runtime: Runtime;
+    /** `config.rust`. */
+    rust?: LaravelRustArgs;
+    /** Laravel Rust: the public `VITE_*` variables of the frontend build. */
+    viteEnvironment?: Output<string>;
+    /** Laravel Rust: the web service's URL, for an `APP_URL` the environment lacks. */
+    appUrlTarget?: Output<string | undefined>;
+    /** Laravel Rust: `config.environment.file` in the build context, which the build removes. */
+    environmentSource?: string;
 }
 
 export type LaravelDomain = Input<
@@ -461,6 +473,84 @@ export interface LaravelHealthCheck {
 }
 
 /**
+ * A queue worker: `true` works the app's default connection and queue.
+ */
+export interface LaravelQueueWorkerArgs {
+    /**
+     * The queue connection, such as `sqs`, `redis`, or `database`.
+     *
+     * @default the app's `QUEUE_CONNECTION`
+     */
+    connection?: string;
+
+    /**
+     * The queues to work, in priority order.
+     *
+     * @default the connection's default queue
+     * @example
+     * ```js
+     * queue: { queues: ['high', 'default'] }
+     * ```
+     */
+    queues?: string[];
+
+    /**
+     * Jobs one worker runs at once. Laravel Rust only (`type: "rust"`): its
+     * worker runs jobs concurrently in one process, which suits jobs that
+     * wait on the network or a database.
+     *
+     * @default `1`
+     */
+    concurrency?: number;
+}
+
+/**
+ * How a Laravel Rust app (`type: "rust"`) is built.
+ */
+export interface LaravelRustArgs {
+    /**
+     * The tag of the official `rust` image the app is compiled with. Laravel
+     * Rust 0.1 needs 1.99 or later.
+     *
+     * @default `"1.100"`
+     */
+    version?: Input<string>;
+
+    /**
+     * The app's binary. By default, the one `cargo run` runs: the package's
+     * `default-run`, or else its `name` in `Cargo.toml`. Set it for a
+     * workspace, or a package with several binaries.
+     *
+     * @example
+     * ```js
+     * rust: { binary: 'example-app' }
+     * ```
+     */
+    binary?: Input<string>;
+
+    /**
+     * The tag of the official `node` image the frontend is built with.
+     *
+     * @default `"24"`
+     */
+    node?: Input<string>;
+
+    /**
+     * The command that builds the frontend into `public/build`, or `false`
+     * for an app without one. By default, `npm ci && npm run build` when
+     * `package.json` has a `build` script, and nothing otherwise. The build
+     * gets the app's `VITE_*` variables, which end up in the JavaScript, so
+     * they must never hold a secret.
+     *
+     * @example
+     * ```js
+     * rust: { assets: 'npm ci && npm run build:ssr' }
+     * ```
+     */
+    assets?: Input<string | false>;
+}
+
+/**
  * Background processes supervised by s6-overlay inside the container.
  *
  * On `workers[]`, these run as the container's main workload; if Horizon or
@@ -475,14 +565,29 @@ export interface LaravelHealthCheck {
  */
 export interface LaravelBackgroundTasksArgs {
     /**
-     * Run Laravel Horizon (`php artisan horizon`).
+     * Run Laravel Horizon (`php artisan horizon`). PHP apps only.
      */
     horizon?: Input<boolean>;
 
     /**
+     * Run a queue worker: `php artisan queue:work`, or `app queue:work` in
+     * a Laravel Rust app. On `workers[]`, the container stops when it exits,
+     * so ECS replaces it. When the container is stopped, the worker finishes
+     * the jobs it runs first: a Laravel Rust worker container gets 120
+     * seconds (Fargate's longest), and s6 kills its processes after 110.
+     *
+     * @example
+     * ```js
+     * workers: [{ name: 'queue', queue: { connection: 'sqs', queues: ['high', 'default'] } }]
+     * ```
+     */
+    queue?: boolean | LaravelQueueWorkerArgs;
+
+    /**
      * Run the Laravel scheduler: `php artisan schedule:run` at the start of
      * every minute, like `schedule:work`, but with the output and errors of
-     * the tasks apart, so the JSON log lines of a task stay whole.
+     * the tasks apart, so the JSON log lines of a task stay whole. In a
+     * Laravel Rust app, `app schedule:work`, which does the same.
      */
     scheduler?: Input<boolean>;
 
@@ -623,6 +728,17 @@ export interface LaravelWorkerConfig
 }
 
 export interface LaravelArgs extends ClusterArgs {
+    /**
+     * What the app is written in: `php` for Laravel, or `rust` for
+     * [Laravel Rust](https://laravel.com/rust) (experimental). A Laravel Rust app is built
+     * from its source in the image (`cargo build --release` and the frontend
+     * build), and runs its binary as the web server, queue worker, and
+     * scheduler. See `config.rust`. A plain string, not an `Input`.
+     *
+     * @default `"php"`
+     */
+    type?: 'php' | 'rust';
+
     // dev?: false | DevArgs["dev"];
     path?: Input<string>;
     link?: LaravelLink[];
@@ -714,8 +830,16 @@ export interface LaravelArgs extends ClusterArgs {
         opcache?: Input<boolean>;
 
         /**
+         * How a Laravel Rust app (`type: "rust"`) is built: the Rust and
+         * Node.js versions, the binary, and the frontend build.
+         */
+        rust?: LaravelRustArgs;
+
+        /**
          * How Laravel's `stderr` log channel writes to CloudWatch, through
-         * `LOG_STDERR_FORMATTER`, unless the environment sets it.
+         * `LOG_STDERR_FORMATTER`, unless the environment sets it. In a
+         * Laravel Rust app, through `LOG_FORMAT` (`json` or Laravel Rust's
+         * default text).
          *
          * - `json`: one JSON line per entry, with Monolog's JSON formatter,
          *   so each entry is one CloudWatch event, and Logs Insights can
@@ -846,28 +970,46 @@ export class LaravelService extends Component {
         const buildPath = path.resolve(__dirname, '../laravel', name);
         const deployPath = path.resolve(buildPath, 'deploy');
         const workerConfPath = path.resolve(buildPath, 'conf');
-        const reverb = resolveReverbArgs(args.reverb);
+        const runtime = resolveRuntime(args.type);
+        const rust = runtime === 'rust';
+        const reverb = resolveReverbArgs(args.reverb, runtime);
 
         // Checks the options before anything is created or written.
         const plans = planServices(name, args, { sitePath, buildPath, reverb });
+
+        // A plain APP_URL in vars that can't work fails here too, before any
+        // build file or resource, where the task definitions would get it;
+        // an Output is checked in the task definition.
+        const varsAppUrl = (args.config?.environment?.vars as Record<string, unknown> | undefined)?.APP_URL;
+        if (rust && args.web && args.config?.environment?.autoInject !== false && !$dev && typeof varsAppUrl === 'string') {
+            updateContainerDefinitions('[]', { appUrl: { varsAppUrl } });
+        }
 
         fs.mkdirSync(deployPath, { recursive: true });
 
         const environment = args.config?.environment;
         const reverbEnvironment = buildReverbEnvironment(reverb);
-        const logFormatter = stderrLogFormatter(args.config?.logFormat);
+        const logFormatter = rust ? undefined : stderrLogFormatter(args.config?.logFormat);
+        const logFormat = rust ? rustLogFormat(args.config?.logFormat) : undefined;
         // With an env file, the formatter goes in it, where the file's own
         // value wins; ECS would let a container variable win over the file.
         const hasEnvironmentFile = Boolean(environment?.file || environment?.secrets);
+        // A Laravel Rust app gets its linked resources' variables through
+        // the uploaded environment even without a file of its own.
+        const linkedOnly = rust && !hasEnvironmentFile && environment?.autoInject !== false && (args.link?.length ?? 0) > 0;
         const injectedEnvironment = environment?.autoInject !== false
-            ? { ...reverbEnvironment, ...(logFormatter && !hasEnvironmentFile ? { LOG_STDERR_FORMATTER: logFormatter } : {}) }
+            ? {
+                  ...reverbEnvironment,
+                  ...(logFormatter && !hasEnvironmentFile ? { LOG_STDERR_FORMATTER: logFormatter } : {}),
+                  ...(logFormat && !hasEnvironmentFile && !linkedOnly ? { LOG_FORMAT: logFormat } : {}),
+              }
             : {};
         // The environment goes to S3 for ECS, unless there is none, nothing
         // runs it, or the app keeps it in the image (`sst dev` runs no containers).
         const environmentStorage =
-            (environment?.file || environment?.secrets) && plans.length > 0 && !environment.inImage && !$dev
+            (hasEnvironmentFile || linkedOnly) && plans.length > 0 && !environment?.inImage && !$dev
                 ? createEnvStorage(this, name, {
-                      kms: environment.kms,
+                      kms: environment?.kms,
                       secretPrefix: `/${$app.name}/${$app.stage}/sst-laravel/${name}/multiline-env`,
                   })
                 : undefined;
@@ -880,21 +1022,29 @@ export class LaravelService extends Component {
             environment,
             links: args.link,
             variables: reverbEnvironment,
-            appUrl: getAppUrl(args.web?.domain),
+            // A Laravel Rust app gets the web service's own URL in its task
+            // definition instead (see rustTaskDefinition), which knows the
+            // domain of advanced.loadBalancer too.
+            appUrl: rust ? undefined : getAppUrl(args.web?.domain),
             logFormatter,
             messages: this._messages,
             storage: environmentStorage,
             runtimeEnvironment: buildContainerEnvironment(injectedEnvironment, environment?.vars, {}),
+            ...(rust ? { runtime: 'rust' as const, logFormat, withoutSource: linkedOnly, region: pulumiAws.getRegionOutput({}, { parent: this }).region } : {}),
         });
 
-        stageEnvironmentScript(deployPath);
+        if (rust && !hasEnvironmentFile && plans.length > 0) {
+            this._messages.push('This Laravel Rust app has no config.environment.file or secrets: set APP_KEY and the other variables it needs in one of them, or the app refuses to start without the ones it requires.');
+        }
+
+        stageEnvironmentScript(deployPath, runtime);
         stageDeploymentScript(
             absSitePath,
             args.config?.deployment?.script as string | undefined,
             deployPath,
         );
 
-        if (plans.some((plan) => plan.image === 'worker')) {
+        if (plans.some((plan) => plan.image === 'worker' || plan.image === 'rust')) {
             stageWorkerConf(packagePath, workerConfPath);
         }
 
@@ -933,7 +1083,27 @@ export class LaravelService extends Component {
             vars: environment?.vars,
             environmentFile,
             environmentStorage,
+            runtime,
         };
+
+        // The `APP_URL` a Laravel Rust app gets when its environment has no
+        // usable one: the web service's URL, known once the service is.
+        const appUrlTarget = rust && args.web && environment?.autoInject !== false && !$dev
+            ? deferredOutput<string | undefined>()
+            : undefined;
+
+
+        if (rust) {
+            shared.rust = args.config?.rust;
+            shared.environmentSource = environmentSourceInContext(absSitePath, environment?.file);
+            shared.appUrlTarget = appUrlTarget?.[0];
+            // What `VITE_*` variables the frontend gets: the uploaded ones,
+            // and over them the containers' own, as on ECS.
+            shared.viteEnvironment = all([
+                environmentFile?.resource.publicVariables ?? {},
+                buildContainerEnvironment(injectedEnvironment, environment?.vars, {}),
+            ]).apply(([uploaded, container]) => serializeViteEnvironment({ ...(uploaded ?? {}), ...container }));
+        }
 
         const services = plans.map((plan) => {
             const service = this.createService(plan, shared);
@@ -946,6 +1116,19 @@ export class LaravelService extends Component {
 
             return service;
         });
+
+        if (appUrlTarget) {
+            let url: Output<string | undefined>;
+
+            try {
+                url = output(this._nodes.web!.url);
+            } catch {
+                // A web service without a public load balancer has no URL.
+                url = output(undefined);
+            }
+
+            appUrlTarget[1](url);
+        }
 
         // ECS reads the environment with each service's execution role.
         environmentStorage?.grantReaders(plans.map((plan, index) => ({
@@ -965,6 +1148,19 @@ export class LaravelService extends Component {
 
         const image = buildImage({
             role: plan.image,
+            ...(plan.image === 'rust'
+                ? {
+                      rust: {
+                          version: shared.rust?.version,
+                          node: shared.rust?.node,
+                          binary: shared.rust?.binary,
+                          assets: shared.rust?.assets,
+                          viteEnvironment: shared.viteEnvironment,
+                          environmentSource: shared.environmentSource,
+                          containerType: plan.containerType ?? 'web',
+                      },
+                  }
+                : {}),
             sitePath: shared.sitePath,
             absSitePath: shared.absSitePath,
             packagePath: shared.packagePath,
@@ -975,15 +1171,17 @@ export class LaravelService extends Component {
             servicesPath: plan.buildPath,
             deployPath: shared.deployPath,
             confPath:
-                plan.image === 'worker' ? shared.workerConfPath : undefined,
+                plan.image === 'worker' || plan.image === 'rust' ? shared.workerConfPath : undefined,
         });
 
         const dockerIgnoreMessage = ensureDockerIgnore(
             image.context.toString(),
             image.dockerfile,
+            shared.runtime,
         );
 
-        if (dockerIgnoreMessage) {
+        // Every service shares the ignore file: say it once.
+        if (dockerIgnoreMessage && !this._messages.includes(dockerIgnoreMessage)) {
             this._messages.push(dockerIgnoreMessage);
         }
 
@@ -1021,6 +1219,7 @@ export class LaravelService extends Component {
                 loadBalancer: plan.loadBalancer as ServiceArgs['loadBalancer'],
                 dev: {
                     command: plan.devCommand,
+                    ...(plan.devDirectory !== undefined ? { directory: plan.devDirectory } : {}),
                 },
                 transform: {
                     ...transform,
@@ -1053,7 +1252,19 @@ export class LaravelService extends Component {
                         shared.environmentStorage ? undefined : shared.environmentFile?.resource,
                         transform.image,
                     ),
-                    taskDefinition: disableInitProcess,
+                    taskDefinition: plan.image === 'rust'
+                        ? composeTransform(disableInitProcess, rustTaskDefinition({
+                              stopTimeout: plan.stopTimeout,
+                              appUrl: shared.appUrlTarget
+                                  ? {
+                                        target: shared.appUrlTarget,
+                                        environmentStatus: shared.environmentFile?.resource.appUrlStatus,
+                                        vars: shared.vars as Input<Record<string, Input<string>> | undefined>,
+                                        warn: plan.kind === 'web',
+                                    }
+                                  : undefined,
+                          }))
+                        : disableInitProcess,
                 },
             },
             {

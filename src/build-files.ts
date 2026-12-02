@@ -67,12 +67,51 @@ PHP
 fi
 `;
 
-/** Writes `ENVIRONMENT_SCRIPT` where the images copy it from. */
-export function stageEnvironmentScript(deployPath: string): void {
+/**
+ * `ENVIRONMENT_SCRIPT` for the Laravel Rust image, which has no PHP: awk
+ * reads the values from `ENVIRON`, as they are, and writes them the way
+ * `toDotenvyFileContent` does, which Laravel Rust reads back exactly. A
+ * character at a time, as awks escape `gsub` replacements differently.
+ */
+export const RUST_ENVIRONMENT_SCRIPT = `#!/bin/sh
+# Written by sst-laravel. ECS sets the app's environment variables; this
+# writes them to the app's .env too, on the running container only.
+if [ -n "$SST_LARAVEL_ENV_KEYS" ]; then
+env_file="\${APP_BASE_DIR:-/var/www/html}/.env"
+awk -v file="$env_file" 'BEGIN {
+  count = split(ENVIRON["SST_LARAVEL_ENV_KEYS"], keys, ",")
+  printf "" > file
+  for (i = 1; i <= count; i++) {
+    key = keys[i]
+    if (key == "") continue
+    value = (key in ENVIRON) ? ENVIRON[key] : ""
+    if (value ~ /^[A-Za-z0-9_.,:\\/@%+=-]*$/) {
+      print key "=" value > file
+      continue
+    }
+    quoted = ""
+    for (j = 1; j <= length(value); j++) {
+      char = substr(value, j, 1)
+      if (char == "\\\\" || char == "\\"" || char == "$") quoted = quoted "\\\\" char
+      else if (char == "\\n") quoted = quoted "\\\\n"
+      else quoted = quoted char
+    }
+    print key "=\\"" quoted "\\"" > file
+  }
+  if (close(file) != 0) exit 1
+}' && chmod 600 "$env_file" || { echo "sst-laravel: could not write $env_file" >&2; return 1; }
+fi
+`;
+
+/**
+ * Writes `ENVIRONMENT_SCRIPT` where the images copy it from, or for Laravel
+ * Rust, `RUST_ENVIRONMENT_SCRIPT`.
+ */
+export function stageEnvironmentScript(deployPath: string, runtime: 'php' | 'rust' = 'php'): void {
   const destination = path.resolve(deployPath, '45-sst-laravel-env.sh');
 
   fs.mkdirSync(deployPath, { recursive: true });
-  fs.writeFileSync(destination, ENVIRONMENT_SCRIPT);
+  fs.writeFileSync(destination, runtime === 'rust' ? RUST_ENVIRONMENT_SCRIPT : ENVIRONMENT_SCRIPT);
   fs.chmodSync(destination, 0o755);
 }
 

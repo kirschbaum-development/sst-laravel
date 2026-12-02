@@ -43,13 +43,15 @@ Find the Laravel root. Inspect `composer.json`, `package.json`, `.env.example`, 
 - a custom domain and DNS provider;
 - how environment variables are managed today: stage env files, `RemoteEnvVault` or `sst.Secret` in an SST config, a secrets tool (1Password `op://` references, `doppler.yaml`, `.infisical.json`), CI workflows in `.github/workflows`.
 
+A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a Laravel Rust app: follow [Laravel Rust apps](#laravel-rust-apps-experimental) as well.
+
 Install the package if `package.json` does not list it yet. `sst.config.ts` imports it, and `npx sst-laravel` only runs this CLI once it is installed — before that, `npx` looks for a different, unscoped package:
 
 ```bash
 npm install @kirschbaum-development/sst-laravel --save
 ```
 
-The image copies the project folder as it is, so the dependencies and the built assets must be there before a deploy:
+For a PHP app, the image copies the project folder as it is, so the dependencies and the built assets must be there before a deploy (a Laravel Rust app skips this):
 
 ```bash
 composer install
@@ -75,6 +77,42 @@ Fix anything marked `FIX` before continuing; `warn` items are worth a look. Dock
 - **No region.** Ask which region to deploy to (close to their users), then set it with `aws configure set region <region> --profile <name>`.
 - **Permissions.** The first deploy creates a VPC, IAM roles, ECS, a load balancer, an image registry, and logs, so the identity needs broad rights. `AdministratorAccess` in a dev or sandbox account is the simplest, and what SST recommends there. For a company account, SST's guide has a narrower policy: https://sst.dev/docs/iam-credentials/#iam-permissions. When a deploy fails with `AccessDenied`, show the user the action and the resource from the error. Don't change IAM policies yourself.
 
+### Laravel Rust apps (experimental)
+
+A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a [Laravel Rust](https://laravel.com/rust) app. Work from that folder. SST Laravel deploys it with `type: "rust"`, and `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect it. Read `docs/rust.md` before the plan. This support is experimental, and Laravel Rust itself is in beta (0.x): say so in the plan, and recommend a `dev` stage.
+
+What changes in the steps of this guide:
+
+- **Inspect** `Cargo.toml` (the features of `laravel-rust`), `.env.example`, `src/app.rs` (middleware and the health route), `src/routes/`, and `src/config/`, instead of `composer.json`, `bootstrap/app.php`, and `routes/`.
+- **Build.** Skip `composer install` and `npm run build`: the image compiles the binary and builds the frontend from the source. The first build compiles every crate, about five minutes for a new app and longer for a bigger one; say so in the plan. The binary is cross-compiled for the containers, so an ARM machine doesn't compile Rust under emulation.
+- **Plan.** The web container runs the app's binary instead of PHP and nginx, at the same cost. Background work is `queue: true` (or `queue: { connection, queues, concurrency }`) and `scheduler: true`, in `web` or a `workers` entry; there is no Horizon.
+- **Linked resources** set `DATABASE_URL`, `REDIS_URL`, `SQS_QUEUE`, and the other variables in `docs/rust.md#linked-resources`, instead of `DB_*` and `REDIS_*`. Each needs its Cargo feature of `laravel-rust`: `database-postgres`, `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. When one is missing from `Cargo.toml`, adding it is part of the plan. Create a Redis with `cluster: false` (when it's the cache store, cluster mode breaks the queue worker's restart and pause signals). An existing Redis in cluster mode can't be switched: adding `cluster: false` fails the deploy. Moving to a new Redis loses the old one's data, so ask the user first, then follow `docs/rust.md` (Linked resources): add the new one next to the old one, and remove the old one in a later deploy the user approves. `removal: "retain"` doesn't keep a Redis. Create an SQS queue with long polling (`transform: { queue: { receiveWaitTimeSeconds: 20 } }`); jobs in SQS also need `QUEUE_CONNECTION=sqs`.
+- **Environment.** Keep an `APP_KEY` the stage file already has: a new one makes the stage's sessions and encrypted data unreadable. A stage file just copied from `.env.example` has an empty `APP_KEY=` line; fill it with a key from `cargo run -- key:generate --show` (it compiles the app the first time), without printing it:
+
+  ```bash
+  if [ "$(grep -c '^APP_KEY=' .env.dev)" = 1 ] && grep -qx 'APP_KEY=' .env.dev; then
+    (
+      set -e
+      key="$(cargo run -q -- key:generate --show)"
+      case "$key" in base64:*) ;; *) echo "key:generate printed no key; .env.dev is unchanged" >&2; exit 1 ;; esac
+      tmp="$(umask 077 && mktemp .env.dev.XXXXXX)"
+      trap 'rm -f "$tmp"' EXIT
+      sed "s|^APP_KEY=\$|APP_KEY=$key|" .env.dev > "$tmp"
+      mv "$tmp" .env.dev
+    )
+  fi
+  ```
+
+  It only fills a single empty `APP_KEY=` line and leaves any other value alone. Compile errors show, and when key generation or the replacement fails, it exits nonzero with `.env.dev` unchanged. It replaces the file in one step, from a private copy, so `.env.dev` ends up readable only by its owner.
+
+  Don't use `laravel key:generate`: the `laravel` on the PATH may be Laravel's PHP installer, which has no such command. Leave a local `APP_URL` as it is: the containers get the web service's URL, and `doctor`'s warning about it can wait for a domain. Keep `LOG_CHANNEL=stderr`, as a new app's `.env.example` has it; the logs go to CloudWatch as JSON (`LOG_FORMAT=json`). With a linked database, leave out `DB_CONNECTION` and `DATABASE_URL`, which it sets (`doctor` then shows the database driver as not set, which is expected); without one, see the no-database option in [Database choices](#database-choices). Leave out `REDIS_URL` and the other variables linked resources set. Without a linked Redis, remove `REDIS_URL` unless a driver uses a Redis elsewhere. The empty `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of `.env.example` can stay: empty, the app uses the task's IAM role.
+- **Trusted proxies** go in `src/app.rs`: `middleware.trust_proxies(["10.0.0.0/8"])`. The load balancer checks `/up`, which needs `.health("/up")` in the routing, as a new app has.
+- **`init` writes more** than for a PHP app: a Postgres database (`sst.aws.Postgres`, about $14/month) linked to the app, the web service without a domain, a `queue` worker container (about $22/month) that runs the queue worker and the scheduler, and `infra/deploy.sh`, which runs the migrations when a web container starts. Change it to what the plan says before the first deploy: with the queue worker and the scheduler in the web container, replace the `workers` entry with `queue: true` and `scheduler: true` in `web`; without a database, remove the Postgres, its link, and `config.deployment`.
+- **Migrations.** `init` writes `infra/deploy.sh`, which runs `app migrate --force` when a web container starts. Laravel Rust's `migrate` takes no lock, so keep the web service at one container (no `scaling`, or `max: 1`) while the script runs them, or remove it and run `npx sst-laravel command:run migrate --force --stage <stage>` after each deploy.
+- **Commands** run the binary: `npx sst-laravel command:run migrate:status --stage <stage>` runs `app migrate:status`.
+- **The skill.** Laravel Boost is a PHP package, so `npx sst-laravel skill:install` puts the skill in `.agents/skills/` and the agent folders.
+- **When verification fails**, also check for a `400 Bad Request` on every page but `/up` (the request's host isn't the one in `APP_URL`), a linked resource whose Cargo feature is missing (read the web logs), and the deploy's warning about a Redis in cluster mode.
+
 ## 2. Agree on a plan with the user
 
 Before you write any configuration, send the user one message with the plan. Use plain words, and explain each AWS piece in one short line. Cover:
@@ -91,7 +129,7 @@ Before you write any configuration, send the user one message with the plan. Use
 
    | Piece | What it does | About |
    | --- | --- | --- |
-   | Web container (`small`: 0.5 vCPU, 1 GB) | Runs the app: PHP, nginx, and the code | $18 |
+   | Web container (`small`: 0.5 vCPU, 1 GB) | Runs the app: PHP, nginx, and the code (for Laravel Rust, the app's binary) | $18 |
    | Public IP for the container | Lets the container reach the internet without a NAT gateway | $3.65 |
    | Load balancer | The front door: receives web traffic and passes it to the container | $16, plus $7.30 for its 2 public IPs |
    | Network (VPC) | The private network everything runs in | $0.50 |
@@ -111,9 +149,9 @@ Wait for the answers. The user's yes to the plan approves the first deploy of th
 
 The app uses a database when `DB_CONNECTION` is anything other than `sqlite`, when it has its own migrations, or when sessions, cache, or queue use the `database` driver. Then offer:
 
-- **A new AWS database** (recommend it when the app stores data): `sst.aws.Postgres` for `pgsql`, `sst.aws.Mysql` for `mysql` or `mariadb`. About $14/month for the smallest one. It sits in the VPC's private subnets, and linking it injects the `DB_*` variables. Add a deployment script that runs `php artisan migrate --force`, so the tables exist (see `deploying.md`).
+- **A new AWS database** (recommend it when the app stores data): `sst.aws.Postgres` for `pgsql`, `sst.aws.Mysql` for `mysql` or `mariadb`. About $14/month for the smallest one. It sits in the VPC's private subnets, and linking it injects the `DB_*` variables. Add a deployment script that runs `php artisan migrate --force`, so the tables exist (see `deploying.md`). For Laravel Rust, linking it sets `DB_CONNECTION=postgres` (or `mysql`) and `DATABASE_URL`, and `init` already adds the database and the script.
 - **An existing database** (RDS, PlanetScale, another host). The containers must be able to reach it, over the internet or inside the VPC. PlanetScale has its own link (see `linking-resources.md`). For other hosts, put the connection values in the stage environment file.
-- **No database for now** (cheapest). Say exactly what won't work, for example logins, sign-ups, and anything that saves data. Set `SESSION_DRIVER=cookie`, `CACHE_STORE=file`, and `QUEUE_CONNECTION=sync` in the stage file, so pages still load.
+- **No database for now** (cheapest). Say exactly what won't work, for example logins, sign-ups, and anything that saves data. Set `SESSION_DRIVER=cookie`, `CACHE_STORE=file`, and `QUEUE_CONNECTION=sync` in the stage file, so pages still load. Laravel Rust has no `file` cache store: set `SESSION_DRIVER=cookie`, `CACHE_STORE=memory` (each process keeps its own), and `QUEUE_CONNECTION=sync`, leave out the queue worker, and remove the Postgres, its link, and `config.deployment` that `init` adds.
 
 SQLite only fits a throwaway demo: the file lives inside the container, so every deploy or restart wipes it, and containers don't share it.
 
@@ -152,11 +190,11 @@ npx sst-laravel init
 
 If `init` asks to install this skill and the skill is already active, decline the duplicate installation.
 
-`init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. It names the app after the composer project or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
+For a PHP app, `init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. For a Laravel Rust app it writes more; see [Laravel Rust apps](#laravel-rust-apps-experimental). It names the app after the composer project (or a Laravel Rust app's `Cargo.toml` package) or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
 
 ### Set up the environment
 
-Every option starts from a stage file. Create `.env.dev` from `.env.example` when it does not exist (not from the local `.env`: its database settings and keys are meant for this machine). Generate an application key with `php artisan key:generate --env=dev`. Then:
+Every option starts from a stage file. Create `.env.dev` from `.env.example` when it does not exist (not from the local `.env`: its database settings and keys are meant for this machine). Generate an application key with `php artisan key:generate --env=dev` (for Laravel Rust, see [Laravel Rust apps](#laravel-rust-apps-experimental)). Then:
 
 - set `APP_ENV=production` and `APP_DEBUG=false` for any public endpoint;
 - set `LOG_CHANNEL=stderr`;
@@ -220,7 +258,7 @@ Add or import only the resources in the agreed plan. Use `docs/llms.txt` and `do
 - Use the first-class `reverb` option for Laravel Reverb.
 - Add a domain after you know the DNS provider, certificate plan, and stage hostname.
 - Leave the load balancer as it is. It is secure by default (TLS 1.2+, only the listener ports open). Add `loadBalancer.ingressCidrs` or `loadBalancer.accessLogs` only when the user asks, and confirm the IP ranges first, because every other address is blocked.
-- Configure trusted proxies with the API supported by the installed Laravel version.
+- Configure trusted proxies with the API supported by the installed Laravel version (for Laravel Rust, in `src/app.rs`).
 
 Keep production protection and retention settings. If the app turns out to need a resource that is not in the plan, explain it and its cost, and get a yes before you add it.
 
@@ -266,7 +304,7 @@ If verification fails, the usual causes in order are:
 4. wrong health path (Laravel ships `/up` on recent versions — confirm the route exists);
 5. AWS keys committed in the env file (remove them and rely on the container role instead).
 
-Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
+Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down; for Laravel Rust's JSON logs, `--filter '{ $.level = "error" }'`). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
 
 Do not ask the user to diagnose an error that you can inspect with the available CLI tools. Stop only when the same blocker needs credentials, a business choice, or permission for a destructive action.
 

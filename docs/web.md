@@ -23,6 +23,28 @@ const app = new LaravelService('MyLaravelApp', {
 
 Without a `domain`, you can use the load balancer address for testing (http only). Check all the `web` options in the [API reference](api.md#web).
 
+### DNS you manage yourself
+
+`dns: sst.cloudflare.dns()` needs a Cloudflare API token in the deploy's environment. To add the DNS records yourself instead (another DNS provider, or Cloudflare without a token):
+
+1. Request an ACM certificate for the domain, in the region you deploy to (the load balancer's): `aws acm request-certificate --domain-name app.example.com --validation-method DNS --region us-east-1`. It prints the certificate's ARN.
+2. Read the validation record with `aws acm describe-certificate --certificate-arn <arn> --region us-east-1 --query 'Certificate.DomainValidationOptions[0].ResourceRecord'` (if it's empty, run it again a few seconds later), add it at your DNS provider as a CNAME (on Cloudflare, DNS only), and wait for the certificate to be issued: `aws acm wait certificate-validated --certificate-arn <arn> --region us-east-1`.
+3. Pass the certificate with `dns: false`:
+
+   ```js
+   web: {
+     domain: {
+       name: 'app.example.com',
+       cert: 'arn:aws:acm:us-east-1:123456789012:certificate/...',
+       dns: false,
+     },
+   },
+   ```
+
+4. Point the domain at the load balancer with a CNAME to its DNS name, the host name alone (`MyAppWeb-123456789.us-east-1.elb.amazonaws.com`, without `http://`): from the `url` a deploy without the domain printed (`aws elbv2 describe-load-balancers` lists every load balancer in the region). On Cloudflare, make it DNS only (not proxied), so the load balancer serves the certificate. A root domain (`example.com`) can't have a CNAME, except at a provider that flattens it, as Cloudflare does.
+
+`npx sst-laravel deploy` ends by checking `/up` on the domain. While the domain doesn't resolve, it keeps checking until its timeout (30 minutes by default), then exits with an error even when the services are live. Add the record as soon as the load balancer exists; once the domain resolves, `npx sst-laravel status --stage <stage> --wait` checks the deploy without deploying again.
+
 ## Container size
 
 Instead of raw `cpu`/`memory` numbers, you can pick a size: `small` (0.5 vCPU / 1 GB), `medium` (1 vCPU / 2 GB), or `large` (2 vCPU / 4 GB). Setting `cpu` or `memory` directly wins over `size`.

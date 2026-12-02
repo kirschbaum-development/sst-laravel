@@ -1,0 +1,812 @@
+[
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustLinked-WebAutoScalingCpuPolicy",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "name": "app-dev-RustLinkedWebAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustLinkedClusterCluster-<random>/RustLinked-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustLinked-WebAutoScalingMemoryPolicy",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "name": "app-dev-RustLinkedWebAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustLinkedClusterCluster-<random>/RustLinked-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "RustLinked-WebAutoScalingTarget",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-RustLinkedClusterCluster-<random>/RustLinked-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustLinked-EcsEventsServiceEvents",
+    "parent": "RustLinked",
+    "inputs": {
+      "description": "Sends the ECS events of the RustLinked cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail-type": [
+          "ECS Deployment State Change",
+          "ECS Service Action"
+        ],
+        "resources": [
+          {
+            "prefix": "arn:aws:mock:us-east-1:123456789012:RustLinked-ClusterCluster/"
+          }
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustLinkedEcsEventsServiceEvents-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustLinked-EcsEventsStoppedTasks",
+    "parent": "RustLinked",
+    "inputs": {
+      "description": "Sends the ECS events of the RustLinked cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail": {
+          "clusterArn": [
+            "arn:aws:mock:us-east-1:123456789012:RustLinked-ClusterCluster"
+          ],
+          "lastStatus": [
+            "STOPPED"
+          ]
+        },
+        "detail-type": [
+          "ECS Task State Change"
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustLinkedEcsEventsStoppedTasks-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustLinked-EcsEventsServiceEventsTarget",
+    "parent": "RustLinked",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEventsRecorder",
+      "rule": "app-dev-RustLinkedEcsEventsServiceEvents-<random>",
+      "targetId": "app-dev-RustLinkedEcsEventsServiceEventsTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustLinked-EcsEventsStoppedTasksTarget",
+    "parent": "RustLinked",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEventsRecorder",
+      "rule": "app-dev-RustLinkedEcsEventsStoppedTasks-<random>",
+      "targetId": "app-dev-RustLinkedEcsEventsStoppedTasksTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustLinked-EcsEvents",
+    "parent": "RustLinked",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustLinkedClusterCluster-<random>/sst-laravel/ecs-events",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustLinked-WebLogGroupRustLinked-Web",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustLinkedClusterCluster-<random>/app-dev-RustLinkedWeb-<random>/RustLinked-Web",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:ec2/securityGroup:SecurityGroup",
+    "name": "RustLinked-WebLoadBalancerSecurityGroup",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "description": "Managed by SST",
+      "egress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "fromPort": 0,
+          "protocol": "-1",
+          "toPort": 0
+        }
+      ],
+      "ingress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 80,
+          "protocol": "tcp",
+          "toPort": 80
+        },
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 443,
+          "protocol": "tcp",
+          "toPort": 443
+        }
+      ],
+      "tags": {
+        "Name": "app-dev-RustLinkedWebLoadBalancerSecurityGroup"
+      },
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:ecs/cluster:Cluster",
+    "name": "RustLinked-ClusterCluster",
+    "parent": "RustLinked-Cluster",
+    "inputs": {
+      "name": "app-dev-RustLinkedClusterCluster-<random>",
+      "tags": {
+        "sst:ref:version": "2.0"
+      }
+    }
+  },
+  {
+    "type": "aws:ecs/clusterCapacityProviders:ClusterCapacityProviders",
+    "name": "RustLinked-ClusterCapacityProviders",
+    "parent": "RustLinked-Cluster",
+    "inputs": {
+      "capacityProviders": [
+        "FARGATE",
+        "FARGATE_SPOT"
+      ],
+      "clusterName": "app-dev-RustLinkedClusterCluster-<random>"
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "RustLinked-WebService",
+    "parent": "RustLinked-Web",
+    "dependsOn": [
+      "RustLinked-EnvFile.sst.aws.EnvFile",
+      "RustLinked-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:RustLinked-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [
+        {
+          "containerName": "RustLinked-Web",
+          "containerPort": 8080,
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebTargetRustLinked-WebHTTP8080"
+        }
+      ],
+      "name": "RustLinked-Web",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "RustLinked-WebTask",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "web"
+              },
+              {
+                "name": "SST_RESOURCE_RustLinkedDatabase",
+                "value": {
+                  "database": "app",
+                  "host": "db.example.com",
+                  "password": "secret",
+                  "provider": "planetscale",
+                  "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+                  "username": "app"
+                }
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "https://adv.example.com"
+              }
+            ],
+            "environmentFiles": [
+              {
+                "type": "s3",
+                "value": "arn:aws:s3:::app-dev-rustlinkedenvfiles-<random>/env/<hash>.env"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-RustLinkedClusterCluster-<random>/app-dev-RustLinkedWeb-<random>/RustLinked-Web",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "RustLinked-Web",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [
+              {
+                "name": "MULTILINE_KEY",
+                "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1"
+              }
+            ],
+            "stopTimeout": 30
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebExecutionRole",
+      "family": "app-dev-RustLinkedClusterCluster-<random>-RustLinked-Web",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:iam/policy:Policy",
+    "name": "RustLinked-EnvRead",
+    "parent": "RustLinked",
+    "inputs": {
+      "description": "Reads the environment of the RustLinked Laravel services (sst-laravel).",
+      "policy": {
+        "Statement": [
+          {
+            "Action": "s3:GetObject",
+            "Effect": "Allow",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:RustLinked-EnvFiles/env/*",
+            "Sid": "ReadEnvFiles"
+          },
+          {
+            "Action": "secretsmanager:GetSecretValue",
+            "Effect": "Allow",
+            "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:/app/dev/sst-laravel/RustLinked/multiline-env/*",
+            "Sid": "ReadMultilineValues"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustLinked-EcsEventsRole",
+    "parent": "RustLinked",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "description": "Records the ECS events of the RustLinked cluster (sst-laravel).",
+      "inlinePolicies": [
+        {
+          "name": "logs",
+          "policy": {
+            "Statement": [
+              {
+                "Action": [
+                  "logs:CreateLogStream",
+                  "logs:PutLogEvents"
+                ],
+                "Effect": "Allow",
+                "Resource": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEvents:*"
+              }
+            ],
+            "Version": "2012-10-17"
+          }
+        }
+      ],
+      "name": "app-dev-RustLinkedEcsEventsRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustLinked-WebExecutionRole",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:aws:mock:us-east-1:123456789012:RustLinked-EnvRead"
+      ],
+      "name": "app-dev-RustLinkedWebExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustLinked-WebTaskRole",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-RustLinkedWebTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:lambda/function:Function",
+    "name": "RustLinked-EcsEventsRecorder",
+    "parent": "RustLinked",
+    "dependsOn": [
+      "RustLinked-EcsEvents"
+    ],
+    "inputs": {
+      "architectures": [
+        "arm64"
+      ],
+      "code": {
+        "__pulumiArchive": true,
+        "assets": {}
+      },
+      "description": "Records the ECS events of the RustLinked cluster in CloudWatch Logs (sst-laravel).",
+      "handler": "index.handler",
+      "loggingConfig": {
+        "applicationLogLevel": "INFO",
+        "logFormat": "JSON",
+        "logGroup": "/sst/cluster/app-dev-RustLinkedClusterCluster-<random>/sst-laravel/ecs-events",
+        "systemLogLevel": "WARN"
+      },
+      "memorySize": 128,
+      "name": "app-dev-RustLinkedEcsEventsRecorder-<random>",
+      "role": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEventsRole",
+      "runtime": "nodejs22.x",
+      "timeout": 10
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustLinked-EcsEventsServiceEventsPermission",
+    "parent": "RustLinked",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustLinkedEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEventsServiceEvents"
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustLinked-EcsEventsStoppedTasksPermission",
+    "parent": "RustLinked",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustLinkedEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-EcsEventsStoppedTasks"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "RustLinked-WebListenerHTTP80",
+    "parent": "RustLinked-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "defaultActions": [
+        {
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebTargetRustLinked-WebHTTP8080",
+          "type": "forward"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebLoadBalancer",
+      "port": 80,
+      "protocol": "HTTP"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "RustLinked-WebListenerHTTPS443",
+    "parent": "RustLinked-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "certificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/test",
+      "defaultActions": [
+        {
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebTargetRustLinked-WebHTTP8080",
+          "type": "forward"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:RustLinked-WebLoadBalancer",
+      "port": 443,
+      "protocol": "HTTPS",
+      "sslPolicy": "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+    }
+  },
+  {
+    "type": "aws:lb/loadBalancer:LoadBalancer",
+    "name": "RustLinked-WebLoadBalancer",
+    "parent": "RustLinked-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/loadBalancer:LoadBalancer\"}"
+    ],
+    "inputs": {
+      "dropInvalidHeaderFields": true,
+      "enableCrossZoneLoadBalancing": true,
+      "internal": false,
+      "loadBalancerType": "application",
+      "name": "RustLinkedWebLo-<random>",
+      "securityGroups": [
+        "RustLinked-WebLoadBalancerSecurityGroup-id"
+      ],
+      "subnets": [
+        "subnet-public"
+      ]
+    }
+  },
+  {
+    "type": "aws:lb/targetGroup:TargetGroup",
+    "name": "RustLinked-WebTargetRustLinked-WebHTTP8080",
+    "parent": "RustLinked-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/targetGroup:TargetGroup\"}"
+    ],
+    "inputs": {
+      "namePrefix": "HTTP",
+      "port": 8080,
+      "protocol": "HTTP",
+      "targetType": "ip",
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:s3/bucket:Bucket",
+    "name": "RustLinked-EnvFiles",
+    "parent": "RustLinked",
+    "aliases": [
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}",
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}"
+    ],
+    "inputs": {
+      "bucket": "app-dev-rustlinkedenvfiles-<random>",
+      "forceDestroy": true
+    }
+  },
+  {
+    "type": "aws:s3/bucketPolicy:BucketPolicy",
+    "name": "RustLinked-EnvFilesPolicy",
+    "parent": "RustLinked",
+    "dependsOn": [
+      "RustLinked-EnvFilesPublicAccessBlock"
+    ],
+    "inputs": {
+      "bucket": "app-dev-rustlinkedenvfiles-<random>",
+      "policy": {
+        "Statement": [
+          {
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:mock:us-east-1:123456789012:RustLinked-WebExecutionRole"
+                ]
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:RustLinked-EnvFiles/*",
+            "Sid": "DenyReadsExceptTheServices"
+          },
+          {
+            "Action": "s3:*",
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": [
+              "arn:aws:mock:us-east-1:123456789012:RustLinked-EnvFiles",
+              "arn:aws:mock:us-east-1:123456789012:RustLinked-EnvFiles/*"
+            ],
+            "Sid": "DenyInsecureTransport"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock",
+    "name": "RustLinked-EnvFilesPublicAccessBlock",
+    "parent": "RustLinked",
+    "inputs": {
+      "blockPublicAcls": true,
+      "blockPublicPolicy": true,
+      "bucket": "app-dev-rustlinkedenvfiles-<random>",
+      "ignorePublicAcls": true,
+      "restrictPublicBuckets": true
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "RustLinked-WebCloudmapService",
+    "parent": "RustLinked-Web",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "RustLinked-Web.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "RustLinked-WebImageRustLinked-Web",
+    "parent": "RustLinked-Web",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustLinked/conf",
+        "CONTAINER_TYPE": "web",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustLinked/web",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/RustLinked/deploy",
+        "NODE_VERSION": "24",
+        "RUST_VERSION": "1.100",
+        "SST_VITE_ENV": {
+          "VITE_FROM_FILE": "file",
+          "VITE_FROM_VARS": "file-loses"
+        }
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustLinked-Web-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustLinked-Web-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.rust"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        },
+        "SST_RESOURCE_RustLinkedDatabase": {
+          "database": "app",
+          "host": "db.example.com",
+          "password": "secret",
+          "provider": "planetscale",
+          "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+          "username": "app"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustLinked-Web"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "pulumi-nodejs:dynamic:Resource",
+    "name": "RustLinked-EnvFile.sst.aws.EnvFile",
+    "parent": "RustLinked",
+    "dependsOn": [
+      "RustLinked-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "autoInject": true,
+      "envFilePath": "<root>/pkg/@kirschbaum-development/laravel/RustLinked/deploy/.env",
+      "fingerprint": "none",
+      "linkedEnvironment": {
+        "secret": {
+          "DATABASE_URL": "mysql://app:secret@db.example.com:3306/app?ssl-mode=VERIFY_IDENTITY&ssl-ca=%2Fetc%2Fssl%2Fcerts%2Fca-certificates.crt",
+          "DB_CONNECTION": "mysql"
+        }
+      },
+      "linkedSecrets": [],
+      "logFormat": "json",
+      "objectKey": "env/<hash>.env",
+      "runtime": "rust",
+      "runtimeEnvironment": {},
+      "storage": {
+        "bucket": "app-dev-rustlinkedenvfiles-<random>",
+        "partition": "aws",
+        "region": "us-east-1",
+        "secretName": "/app/dev/sst-laravel/RustLinked/multiline-env/RustLinked-EnvFile"
+      }
+    }
+  },
+  {
+    "type": "sst:aws:Cluster",
+    "name": "RustLinked-Cluster",
+    "parent": "RustLinked",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:LaravelService",
+    "name": "RustLinked",
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "RustLinked-Web",
+    "parent": "RustLinked",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "RustLinked-WebDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Linkable",
+    "name": "RustLinkedDatabase",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Version",
+    "name": "RustLinked-ClusterVersion",
+    "parent": "RustLinked-Cluster",
+    "inputs": {}
+  }
+]

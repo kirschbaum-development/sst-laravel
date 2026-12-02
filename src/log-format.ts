@@ -15,3 +15,14 @@ export function stderrLogFormatter(format: unknown = 'json'): string | undefined
 
   return format === 'json' ? MONOLOG_JSON_FORMATTER : undefined;
 }
+
+/**
+ * Laravel Rust's `LOG_FORMAT` for `config.logFormat`, which the containers
+ * get when the environment sets none: `json`, one JSON object per line, or
+ * nothing for `text`, Laravel Rust's default.
+ */
+export function rustLogFormat(format: unknown = 'json'): string | undefined {
+  stderrLogFormatter(format);
+
+  return format === 'json' ? 'json' : undefined;
+}

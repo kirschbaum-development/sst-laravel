@@ -177,6 +177,8 @@ SST Laravel fills in some variables for you, with both environment files and `Re
 - **`APP_URL`.** If your environment doesn't set it, SST Laravel adds it with the value of the `web.domain` property.
 - **Reverb.** With `reverb.domain` set, SST Laravel adds the `REVERB_*` variables. See [Reverb](reverb.md#environment-variables).
 
+A [Laravel Rust](rust.md) app gets `LOG_FORMAT` instead of `LOG_STDERR_FORMATTER`, its linked resources as URLs (`DATABASE_URL`, `REDIS_URL`), and the web URL as `APP_URL` when its own is missing or a local address. Its env file is read the way Laravel Rust reads it. See [Laravel Rust](rust.md#environment).
+
 SST Laravel adds them after your variables. Laravel reads the last value of a variable, so the values of linked resources win over the same variables in your environment, such as `DB_CONNECTION=sqlite` copied from `.env.example`. `LOG_CHANNEL`, `LOG_STDERR_FORMATTER`, and `APP_URL` are only added when your environment doesn't set them.
 
 Each container also gets `SST_LARAVEL_SERVICE`: `web`, `reverb`, or the worker's name. Use it to tell in the app which service it runs in.

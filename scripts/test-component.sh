@@ -31,7 +31,7 @@ trap 'rm -rf "$SCRATCH"' EXIT
 PACKAGE="$SCRATCH/pkg/@kirschbaum-development/sst-laravel"
 mkdir -p "$PACKAGE" "$SCRATCH/.sst" "$SCRATCH/node_modules"
 cp -r "$ROOT/laravel-sst.ts" "$ROOT/sst-env.d.ts" "$ROOT/src" "$ROOT/conf" \
-  "$ROOT/Dockerfile.web" "$ROOT/Dockerfile.worker" "$PACKAGE/"
+  "$ROOT/Dockerfile.web" "$ROOT/Dockerfile.worker" "$ROOT/Dockerfile.rust" "$PACKAGE/"
 cp "$ROOT/tests/component/tsconfig.json" "$PACKAGE/"
 cp "$ROOT/tests/component/"*.ts "$ROOT/tests/component/vitest.config.mjs" "$SCRATCH/"
 

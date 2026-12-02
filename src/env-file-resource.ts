@@ -1,9 +1,14 @@
 import { CustomResourceOptions, Input, Output, dynamic } from '@pulumi/pulumi';
 import { loadEnvFile, parseEnvFile, toEcsEnvFileContent, toEnvFileContent } from './dotenv.js';
+import { loadDotenvyFile, toDotenvyFileContent } from './dotenvy.js';
+import { AppUrlStatus, classifyAppUrl } from './app-url.js';
+
+export { classifyAppUrl };
+export type { AppUrlStatus };
 
 // The provider runs in Pulumi's dynamic provider host, which gets it
-// serialized: everything it uses must be in this file or in `./dotenv`, and
-// modules are imported inside the functions.
+// serialized: everything it uses must be in this file, `./dotenv`,
+// `./dotenvy`, or `./app-url`, and modules are imported inside the functions.
 
 /** Where the containers get their variables from, instead of an image file. */
 export interface EnvFileStorage {
@@ -46,6 +51,14 @@ export interface EnvFileInputs {
   objectKey?: Input<string>;
   /** The containers' own variables, which `${VAR}` in the env file can read. */
   runtimeEnvironment?: Input<Record<string, Input<string>>>;
+  /**
+   * `rust` for a Laravel Rust app: the env file is read the way Laravel
+   * Rust reads it (dotenvy), and the resource outputs `publicVariables` and
+   * `appUrlStatus`. Left out for PHP, so a PHP app's inputs don't change.
+   */
+  runtime?: 'rust';
+  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust). */
+  logFormat?: Input<string>;
 }
 
 export interface ResolvedEnvFileInputs {
@@ -64,7 +77,10 @@ export interface ResolvedEnvFileInputs {
   storage?: EnvFileStorage;
   objectKey?: string;
   runtimeEnvironment?: Record<string, string>;
+  runtime?: 'rust';
+  logFormat?: string;
 }
+
 
 export interface EnvFileOutputs extends ResolvedEnvFileInputs {
   /** The values that span lines, as `ssm` references to `secretArn`. */
@@ -72,9 +88,13 @@ export interface EnvFileOutputs extends ResolvedEnvFileInputs {
   secretArn?: string;
   /** Variables left out because the images set them. */
   ignoredVariables?: string[];
+  /** Laravel Rust: the `VITE_*` variables, which the frontend build compiles in. */
+  publicVariables?: Record<string, string>;
+  /** Laravel Rust: what the `APP_URL` of the environment is, never the URL itself. */
+  appUrlStatus?: AppUrlStatus;
 }
 
-const OUTPUT_KEYS = ['ssm', 'secretArn', 'ignoredVariables'];
+const OUTPUT_KEYS = ['ssm', 'secretArn', 'ignoredVariables', 'publicVariables', 'appUrlStatus'];
 
 /**
  * The tag a deploy puts on the env file it replaces, with the time. S3's
@@ -111,7 +131,21 @@ const IMAGE_VARIABLES = [
 /** The images' own settings, with names no app uses for anything else. */
 const IMAGE_VARIABLE_PREFIXES = ['AUTORUN_', 'NGINX_', 'PHP_FPM_', 'PHP_OPCACHE_', 'S6_'];
 
-export function isImageVariable(name: string): boolean {
+/**
+ * Variables the Laravel Rust image sets (`Dockerfile.rust`), or that would
+ * move the app: where the server listens and where the app is. ECS would
+ * let the environment override them.
+ */
+const RUST_IMAGE_VARIABLES = [
+  'APP_BASE_DIR', 'APP_BASE_PATH', 'CONTAINER_TYPE', 'HOME', 'HOSTNAME', 'PATH', 'SERVER_HOST', 'SERVER_PORT',
+  ENV_KEYS_VARIABLE,
+];
+
+export function isImageVariable(name: string, runtime: 'php' | 'rust' = 'php'): boolean {
+  if (runtime === 'rust') {
+    return RUST_IMAGE_VARIABLES.includes(name) || name.startsWith('S6_');
+  }
+
   return IMAGE_VARIABLES.includes(name) || IMAGE_VARIABLE_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
@@ -162,12 +196,22 @@ export class EnvFile extends dynamic.Resource {
   declare public readonly ssm: Output<Record<string, string> | undefined>;
   /** Variables of the env file left out because the images set them. */
   declare public readonly ignoredVariables: Output<string[] | undefined>;
+  /** Laravel Rust: the `VITE_*` variables, for the frontend build. */
+  declare public readonly publicVariables: Output<Record<string, string> | undefined>;
+  /** Laravel Rust: what the environment's `APP_URL` is good for. */
+  declare public readonly appUrlStatus: Output<AppUrlStatus | undefined>;
 
   constructor(name: string, args: EnvFileInputs, opts?: CustomResourceOptions) {
     super(
       envFileProvider,
       `${name}.sst.aws.EnvFile`,
-      { ...args, ssm: undefined, ignoredVariables: undefined },
+      {
+        ...args,
+        ssm: undefined,
+        ignoredVariables: undefined,
+        // Only Laravel Rust apps have them, so a PHP app's resource is the same as before.
+        ...(args.runtime ? { publicVariables: undefined, appUrlStatus: undefined } : {}),
+      },
       opts,
     );
   }
@@ -175,16 +219,37 @@ export class EnvFile extends dynamic.Resource {
 
 async function writeEnvironment(inputs: ResolvedEnvFileInputs, olds?: EnvFileOutputs): Promise<EnvFileOutputs> {
   if (!inputs.storage) {
-    await writeEnvironmentFile(inputs);
+    const source = await readSource(inputs);
+    await writeEnvironmentFile(inputs, source);
 
     if (olds?.storage && olds.secretArn) {
       await deleteMultilineSecret(olds.storage, olds.secretArn);
     }
 
-    return { ...inputs };
+    return { ...inputs, ...rustOutputs(inputs, () => buildContainerVariables(source, inputs).variables) };
   }
 
   return { ...inputs, ...(await uploadEnvironment(inputs, inputs.storage, olds)) };
+}
+
+/**
+ * The outputs only a Laravel Rust app's resource has: the public variables
+ * of the frontend build, and what its `APP_URL` is.
+ */
+function rustOutputs(
+  inputs: ResolvedEnvFileInputs,
+  variables: () => Record<string, string>,
+): Pick<EnvFileOutputs, 'publicVariables' | 'appUrlStatus'> {
+  if (inputs.runtime !== 'rust') {
+    return {};
+  }
+
+  const resolved = variables();
+
+  return {
+    publicVariables: Object.fromEntries(Object.entries(resolved).filter(([key]) => key.startsWith('VITE_'))),
+    appUrlStatus: classifyAppUrl(resolved.APP_URL),
+  };
 }
 
 async function readSource(inputs: ResolvedEnvFileInputs): Promise<EnvFileSource> {
@@ -210,10 +275,10 @@ export interface EnvFileSource {
   variables: Record<string, string>;
 }
 
-async function writeEnvironmentFile(inputs: ResolvedEnvFileInputs) {
+async function writeEnvironmentFile(inputs: ResolvedEnvFileInputs, source?: EnvFileSource) {
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const content = buildEnvFileContent(await readSource(inputs), inputs);
+  const content = buildEnvFileContent(source ?? await readSource(inputs), inputs);
 
   fs.mkdirSync(path.dirname(inputs.envFilePath), { recursive: true });
   fs.writeFileSync(inputs.envFilePath, content);
@@ -248,7 +313,7 @@ async function uploadEnvironment(
   inputs: ResolvedEnvFileInputs,
   storage: EnvFileStorage,
   olds?: EnvFileOutputs,
-): Promise<Pick<EnvFileOutputs, 'ssm' | 'secretArn' | 'ignoredVariables'>> {
+): Promise<Pick<EnvFileOutputs, 'ssm' | 'secretArn' | 'ignoredVariables' | 'publicVariables' | 'appUrlStatus'>> {
   const objectKey = inputs.objectKey;
 
   if (!objectKey) {
@@ -256,8 +321,8 @@ async function uploadEnvironment(
   }
 
   const { variables, ignoredVariables } = buildContainerVariables(await readSource(inputs), inputs);
-  const plain: Record<string, string> = {};
-  const multiline: Record<string, string> = {};
+  const plain: Record<string, string> = Object.create(null);
+  const multiline: Record<string, string> = Object.create(null);
 
   for (const [key, value] of Object.entries(variables)) {
     (/[\r\n]/.test(value) ? multiline : plain)[key] = value;
@@ -299,6 +364,7 @@ async function uploadEnvironment(
       : {},
     secretArn: secret?.arn ?? (sameSecret ? olds?.secretArn : undefined),
     ignoredVariables,
+    ...rustOutputs(inputs, () => variables),
   };
 }
 
@@ -311,16 +377,21 @@ export function buildContainerVariables(
   source: EnvFileSource,
   inputs: ResolvedEnvFileInputs,
 ): { variables: Record<string, string>; ignoredVariables: string[] } {
-  // A RemoteEnvVault has the values themselves, a file has to be loaded.
+  // A RemoteEnvVault has the values themselves, a file has to be loaded,
+  // the way the app reads it.
+  const runtime = inputs.runtime === 'rust' ? 'rust' : 'php';
   const loaded = inputs.secretPath
     ? { ...source.variables }
-    : loadEnvFile(source.content, inputs.runtimeEnvironment);
+    : runtime === 'rust'
+      ? loadRustEnvFile(source.content, inputs.runtimeEnvironment)
+      : loadEnvFile(source.content, inputs.runtimeEnvironment);
   const all = inputs.autoInject === false ? loaded : { ...loaded, ...buildAutoInjectedVariables(loaded, inputs) };
-  const variables: Record<string, string> = {};
+  // Without a prototype, so any variable name is kept, `__proto__` included.
+  const variables: Record<string, string> = Object.create(null);
   const ignoredVariables: string[] = [];
 
   for (const [key, value] of Object.entries(all)) {
-    if (isImageVariable(key)) {
+    if (isImageVariable(key, runtime)) {
       ignoredVariables.push(key);
     } else {
       variables[key] = value;
@@ -328,6 +399,15 @@ export function buildContainerVariables(
   }
 
   return { variables, ignoredVariables };
+}
+
+/** Loads an env file the way Laravel Rust does, with an error that says so. */
+function loadRustEnvFile(content: string, environment?: Record<string, string>): Record<string, string> {
+  try {
+    return loadDotenvyFile(content, environment);
+  } catch (error) {
+    throw new Error(`Laravel Rust can't read the environment file: ${(error as Error).message}.`);
+  }
 }
 
 async function markSuperseded(storage: EnvFileStorage, objectKey: string, now: Date) {
@@ -564,6 +644,10 @@ function buildAutoInjectedVariables(sourceVariables: Record<string, string>, inp
     autoInjected.LOG_STDERR_FORMATTER = inputs.logFormatter;
   }
 
+  if (!hasOwnVariable(sourceVariables, 'LOG_FORMAT') && inputs.logFormat) {
+    autoInjected.LOG_FORMAT = inputs.logFormat;
+  }
+
   Object.entries(inputs.linkedEnvironment || {}).forEach(([key, value]) => {
     if (typeof value === 'string') {
       autoInjected[key] = value;
@@ -585,6 +669,12 @@ function buildAutoInjectedVariables(sourceVariables: Record<string, string>, inp
  * over the same variables in the source.
  */
 export function buildEnvFileContent(source: EnvFileSource, inputs: ResolvedEnvFileInputs): string {
+  // Laravel Rust keeps the first value of a variable, so appending the
+  // added variables wouldn't override the source: write the resolved ones.
+  if (inputs.runtime === 'rust') {
+    return toDotenvyFileContent(buildContainerVariables(source, inputs).variables) + '\n';
+  }
+
   const content = source.content.replace(/\s+$/, '');
 
   if (inputs.autoInject === false) {

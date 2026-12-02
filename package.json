@@ -24,6 +24,7 @@
     "CHANGELOG.md",
     "Dockerfile.web",
     "Dockerfile.worker",
+    "Dockerfile.rust",
     ".dockerignore",
     "resources/boost/skills"
   ],

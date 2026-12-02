@@ -5,12 +5,18 @@ All notable changes to this package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0]
+
+### Added
+
+- [Laravel Rust](https://laravel.com/rust) apps (experimental): `type: "rust"` builds the app's binary and frontend in the image (`Dockerfile.rust`, cross-compiled for the containers' architecture) and runs the binary as `www-data` under s6-overlay, as the web server (`/up` health check), queue worker, scheduler, Reverb, and your own tasks. `config.rust` sets the Rust and Node.js versions, the binary, and the frontend build. Linked resources set `DATABASE_URL`, `REDIS_URL`, and the other variables Laravel Rust reads, the env file is read the way Laravel Rust reads it, and the containers get the web URL as `APP_URL` when the environment's is missing or a local address. The queue worker gets up to 120 seconds to finish its jobs when its container stops. `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect a Laravel Rust app (`command:run`, `env:push`, and `env:pull` take `--runtime` to choose). `logs:errors` and `logs --json` read Laravel Rust's JSON logs. The deploy warns when a linked `sst.aws.Redis` runs in cluster mode, which Laravel Rust's queue worker can't read its restart and pause signals from when it's the cache store. See [Laravel Rust](docs/rust.md).
+- `queue` on `web` and `workers[]` runs a queue worker: `php artisan queue:work` (or `app queue:work`), with an optional `connection` and `queues`. In workers, the container stops when it exits, as with Horizon.
 
 ### Fixed
 
 - Containers shut down gracefully when ECS stops them. The images declared `STOPSIGNAL SIGQUIT`, which Fargate sends since December 2025, but s6-overlay ignores `SIGQUIT`, so ECS killed Horizon, queue workers, and in-flight requests at the end of the stop timeout. Both images now stop on `SIGTERM`.
 - `config.opcache` takes effect with every builder. The Docker builder without BuildKit and Podman read the base image's `PHP_OPCACHE_ENABLE=0` instead of the build arg, so OPcache was off in images they built. BuildKit, which SST deploys with, was not affected. With OPcache on, ServerSideUp doesn't check files for changes (`PHP_OPCACHE_VALIDATE_TIMESTAMPS=0`); the images don't change at runtime.
+- The `init` templates said `dns: false` was enough for a domain whose DNS you manage. SST then can't create the certificate, so it also needs `cert`. See [DNS you manage yourself](docs/web.md#dns-you-manage-yourself).
 
 ## [0.8.1]
 

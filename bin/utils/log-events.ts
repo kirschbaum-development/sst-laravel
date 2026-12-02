@@ -245,12 +245,20 @@ export async function followLogLines(
 
 const LEVEL = /\.(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY):/;
 
-/** The Laravel level of a line: `level_name` of JSON logs, or the `env.LEVEL:` of text logs. */
+/**
+ * The Laravel level of a line: `level_name` of Monolog's JSON logs, the
+ * `level` of Laravel Rust's (`error`, as `ERROR`), or the `env.LEVEL:` of
+ * text logs.
+ */
 export function lineLevel(line: LogLine): string | undefined {
   const level = line.json?.level_name;
 
   if (typeof level === 'string') {
     return level;
+  }
+
+  if (typeof line.json?.level === 'string') {
+    return line.json.level.toUpperCase();
   }
 
   return line.json ? undefined : line.message.match(LEVEL)?.[1];

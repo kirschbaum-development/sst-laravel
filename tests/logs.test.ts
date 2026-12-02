@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CloudWatchLogsClient, FilterLogEventsCommand } from '@aws-sdk/client-cloudwatch-logs';
 import { DescribeTasksCommand, ECSClient, ListTasksCommand } from '@aws-sdk/client-ecs';
 import { shouldFollow } from '../bin/commands/logs';
-import { logsErrorsCommand, mergeErrorGroups, summarizeErrors, toErrorGroup } from '../bin/commands/logs-errors';
+import { errorsQuery, fullLinesHints, logsErrorsCommand, mergeErrorGroups, summarizeErrors, toErrorGroup } from '../bin/commands/logs-errors';
 import { Command } from 'commander';
 import { CliError, exitWithErrorOnUsage } from '../bin/utils/cli';
 import { findTask } from '../bin/utils/ecs';
@@ -140,6 +140,14 @@ describe('logs --json lines', () => {
     });
     expect(logLineJson(line({ message: '[2026-10-19 12:00:00] production.WARNING: slow' })).level).toBe('WARNING');
   });
+
+  it('read the level of Laravel Rust\'s JSON logs, and keep Monolog\'s level_name over its numeric level', () => {
+    const rust = { time: '2026-12-02T02:22:28Z', level: 'error', message: 'always fails', target: 'laravel::errors', error: { type: 'laravel::error::Message' } };
+    expect(logLineJson(line({ message: JSON.stringify(rust), json: rust })).level).toBe('ERROR');
+
+    const monolog = { message: 'boom', level: 400, level_name: 'ERROR' };
+    expect(logLineJson(line({ message: JSON.stringify(monolog), json: monolog })).level).toBe('ERROR');
+  });
 });
 
 describe('fetchLogLines', () => {
@@ -275,6 +283,36 @@ describe('logs:errors groups', () => {
       file: '/var/www/html/app/Http/Controllers/ReportController.php:31',
       lastSeen: '2026-10-19T10:00:00.000Z',
     })]);
+  });
+
+  it('groups a Laravel Rust error by its error type and location', () => {
+    // The query reads `"level":"error"`, `error.type`, and `error.location` of Laravel Rust's JSON logs;
+    // checked against CloudWatch Logs Insights on a deployed Laravel Rust app.
+    const query = errorsQuery(50);
+    expect(query).toContain('level = "error"');
+    expect(query).toContain('error.type');
+    expect(query).toContain('error.location');
+    expect(query).toContain('toupper(rlevel)');
+    expect(query).not.toContain('toupper(level)');
+
+    expect(toErrorGroup({
+      errorKey: 'laravel::error::Message', errorFile: 'src/jobs/background.rs:51:13', errorLevel: 'ERROR', count: '1',
+      class: 'laravel::error::Message', lastMessage: 'failing-c02a80: always fails',
+    }, [])).toMatchObject({ class: 'laravel::error::Message', file: 'src/jobs/background.rs:51:13', level: 'ERROR', message: 'failing-c02a80: always fails' });
+  });
+
+  it('suggests the filter of the formats the errors came in, for the same stage, cluster, and region', () => {
+    const window = { start: Date.parse('2026-12-02T01:00:00Z'), end: Date.parse('2026-12-02T02:00:00Z') };
+    const rust = toErrorGroup({ errorKey: 'laravel::error::Message', class: 'laravel::error::Message', errorLevel: 'ERROR', count: '1', lastMessage: 'x' }, []);
+    const php = toErrorGroup({ errorKey: 'RuntimeException', class: 'RuntimeException', errorLevel: 'ERROR', count: '1', lastMessage: 'y' }, []);
+
+    const rustHints = fullLinesHints([rust], { cluster: 'my-cluster', region: 'eu-west-1' }, window);
+    expect(rustHints[0]).toBe('Full lines: npx sst-laravel logs --cluster my-cluster --region eu-west-1 --no-follow --start 2026-12-02T01:00:00.000Z --end 2026-12-02T02:00:00.000Z');
+    expect(rustHints.slice(1)).toEqual([`  only the Laravel Rust errors: add --filter '{ $.level = "error" }'`]);
+
+    const phpHints = fullLinesHints([php], { stage: 'production' }, window);
+    expect(phpHints[0]).toContain('--stage production --no-follow');
+    expect(phpHints.slice(1)).toEqual([`  only the PHP errors: add --filter '?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`]);
   });
 
   it('says the list is cut at --limit by the rows the query returned, though they merge into fewer groups', () => {

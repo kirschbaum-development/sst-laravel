@@ -3,6 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  detectRuntime,
+  stripComments,
+  resolveRuntimeOption,
   ensureGitIgnore,
   isGenericAppName,
   resolveAppName,
@@ -91,5 +94,68 @@ describe('ensureGitIgnore', () => {
     const fresh = makeApp('fresh');
     expect(ensureGitIgnore(fresh, ['.sst'])).toEqual(['.sst']);
     expect(fs.readFileSync(path.join(fresh, '.gitignore'), 'utf-8')).toBe('\n# sst\n.sst\n');
+  });
+});
+
+describe('detectRuntime', () => {
+  const folder = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-runtime-'));
+    for (const [file, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, file), content);
+    }
+    return dir;
+  };
+
+  it('finds a Laravel Rust app by its laravel-rust dependency', () => {
+    expect(detectRuntime(folder({ 'Cargo.toml': '[dependencies]\nlaravel-rust = { version = "0.1", features = ["sqs"] }\n' }))).toBe('rust');
+    expect(detectRuntime(folder({ 'Cargo.toml': '[dependencies]\naxum = "0.8"\n' }))).toBe('php');
+    expect(detectRuntime(folder({ 'composer.json': '{}', artisan: '' }))).toBe('php');
+    expect(detectRuntime(folder({ 'Cargo.toml': '[dependencies.laravel-rust]\nversion = "0.1"\n' }))).toBe('rust');
+    expect(detectRuntime(folder({ 'Cargo.toml': '[dependencies]\nlaravel = { package = "laravel-rust", version = "0.1" }\n' }))).toBe('rust');
+    expect(detectRuntime(folder({ 'Cargo.toml': '[dependencies]\nlaravel-rust.workspace = true\n' }))).toBe('rust');
+    // A folder with the SST config of a Laravel Rust app, such as a monorepo's root.
+    expect(detectRuntime(folder({ 'sst.config.ts': 'new LaravelService("App", { type: "rust", path: "api" });\n' }))).toBe('rust');
+    expect(detectRuntime(folder({ 'sst.config.ts': 'new LaravelService("App", {});// type: "rust"\n' }))).toBe('php');
+    expect(detectRuntime(folder({ 'sst.config.ts': 'const apostrophe = /\'/; // type: "rust"\n' }))).toBe('php');
+    expect(detectRuntime(folder({ 'sst.config.ts': 'new LaravelService("App", { note: "see // docs", type: "rust" });\n' }))).toBe('rust');
+    // Not a commented-out example.
+    expect(detectRuntime(folder({ 'sst.config.ts': '// type: "rust",\n/* type: "rust" */\nnew LaravelService("App", {});\n' }))).toBe('php');
+    // A PHP app with a Rust crate of its own is still a PHP app.
+    expect(detectRuntime(folder({ artisan: '', 'Cargo.toml': 'laravel-rust = "0.1"\n' }))).toBe('php');
+  });
+
+  it('takes --runtime over the folder, and checks it', () => {
+    const dir = folder({ 'Cargo.toml': 'laravel-rust = "0.1"\n' });
+
+    expect(resolveRuntimeOption(undefined, dir)).toBe('rust');
+    expect(resolveRuntimeOption('php', dir)).toBe('php');
+    expect(() => resolveRuntimeOption('go', dir)).toThrow('--runtime must be "php" or "rust", not "go".');
+  });
+
+  it("names the app after Cargo.toml's package, unless it's the skeleton's", () => {
+    const named = fs.mkdtempSync(path.join(os.tmpdir(), 'laravel-rust-skeleton'));
+    fs.writeFileSync(path.join(named, 'Cargo.toml'), '[package]\nauthors = ["A <a@example.com>"]\nname = "billing-api"\nversion = "0.1.0"\n\n[lib]\nname = "app"\n');
+    const skeleton = fs.mkdtempSync(path.join(os.tmpdir(), 'x'));
+    fs.writeFileSync(path.join(skeleton, 'Cargo.toml'), '[package]\nname = "laravel-rust-skeleton"\n');
+
+    expect(resolveAppName(named)).toMatchObject({ name: 'billing-api', source: 'Cargo.toml' });
+    expect(resolveAppName(skeleton).source).not.toBe('Cargo.toml');
+  });
+});
+
+describe('stripComments', () => {
+  it('removes comments, and leaves // in strings such as URLs', () => {
+    expect(stripComments('const a = 1; // note\n/* block\n */ url: "https://example.com", type: "rust"'))
+      .toBe('const a = 1; \n url: "https://example.com", type: "rust"');
+  });
+
+  it("reads strings and comments as JavaScript does", () => {
+    // A comment right after code, and a string with " // " before the option.
+    expect(stripComments('new LaravelService("App", {});// type: "rust"')).toBe('new LaravelService("App", {});\n');
+    expect(stripComments('note: "a // b", type: "rust"')).toBe('note: "a // b", type: "rust"');
+    expect(stripComments("a: 'it\\'s // fine', b: `x /* y */`")).toBe("a: 'it\\'s // fine', b: `x /* y */`");
+    // A quote in a regular expression doesn't start a string; division isn't a regular expression.
+    expect(stripComments('const apostrophe = /\'/; // type: "rust"')).toBe('const apostrophe = /\'/; \n');
+    expect(stripComments('const re = /[/"]/g, half = a / 2; // c')).toBe('const re = /[/"]/g, half = a / 2; \n');
   });
 });

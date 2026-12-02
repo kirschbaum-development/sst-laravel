@@ -14,6 +14,12 @@ export interface BackgroundTask {
    * of workers.
    */
   stopContainerOnExit?: boolean;
+  /**
+   * Milliseconds s6 waits for the process to exit after asking it to stop
+   * (SIGTERM), before it kills it. Written as the service's `timeout-kill`.
+   * Without it, s6 waits until the container is killed.
+   */
+  timeoutKill?: number;
 }
 
 /**
@@ -24,16 +30,80 @@ export interface BackgroundTask {
 export interface BackgroundTasksConfig {
   horizon?: unknown;
   scheduler?: unknown;
+  queue?: unknown;
   tasks?: unknown;
+}
+
+/** Where a queue worker takes jobs from, and how many it runs at once. */
+export interface QueueWorkerOptions {
+  /** The queue connection, such as `sqs` or `redis`. The app's default when unset. */
+  connection?: string;
+  /** The queues to work, in priority order. The connection's default queue when unset. */
+  queues?: string[];
+  /** Jobs to run at once (Laravel Rust only). */
+  concurrency?: number;
+}
+
+/** Connection and queue names: safe in a shell command without quotes. */
+const QUEUE_NAME = /^[A-Za-z0-9_.:-]+$/;
+
+/**
+ * The command of the queue worker of a `queue` option: `true`, or the
+ * connection, queues, and concurrency. Laravel Rust's worker finishes the
+ * jobs it runs when it's told to stop; `exec` makes it the process s6 stops.
+ */
+export function buildQueueCommand(runtime: 'php' | 'rust', label: string, queue: unknown): string {
+  if (queue === true) {
+    return runtime === 'rust' ? 'exec app queue:work' : 'exec php artisan queue:work';
+  }
+
+  if (!queue || typeof queue !== 'object' || Array.isArray(queue)) {
+    throw new Error(`${label}.queue must be true or { connection?, queues?, concurrency? }.`);
+  }
+
+  const { connection, queues, concurrency, ...unknown } = queue as Record<string, unknown>;
+  const extra = Object.keys(unknown);
+
+  if (extra.length > 0) {
+    throw new Error(`${label}.queue has an unknown option: ${extra[0]}. Use connection, queues, or concurrency.`);
+  }
+
+  if (connection !== undefined && (typeof connection !== 'string' || !QUEUE_NAME.test(connection))) {
+    throw new Error(`${label}.queue.connection must be a connection name of letters, numbers, ".", "_", ":", or "-".`);
+  }
+
+  if (queues !== undefined && (!Array.isArray(queues) || queues.length === 0 || queues.some((name) => typeof name !== 'string' || !QUEUE_NAME.test(name)))) {
+    throw new Error(`${label}.queue.queues must be a non-empty list of queue names of letters, numbers, ".", "_", ":", or "-".`);
+  }
+
+  if (concurrency !== undefined) {
+    if (runtime !== 'rust') {
+      throw new Error(`${label}.queue.concurrency only applies to Laravel Rust apps (type: "rust"). Run more workers instead.`);
+    }
+
+    if (typeof concurrency !== 'number' || !Number.isInteger(concurrency) || concurrency < 1) {
+      throw new Error(`${label}.queue.concurrency must be a positive whole number.`);
+    }
+  }
+
+  return [
+    runtime === 'rust' ? 'exec app queue:work' : 'exec php artisan queue:work',
+    ...(connection ? [connection] : []),
+    ...(queues ? [`--queue=${(queues as string[]).join(',')}`] : []),
+    ...(concurrency !== undefined ? [`--concurrency=${concurrency}`] : []),
+  ].join(' ');
 }
 
 /**
  * The s6 services a task can depend on besides the other tasks of its
- * container: s6-overlay's `base` bundle, and nginx and php-fpm on web.
+ * container: s6-overlay's `base` bundle, and nginx and php-fpm on web. In
+ * the Laravel Rust images the server is a task of the web container
+ * (`laravel-server`), so the other tasks can depend on it as on any task.
  */
 export const BUILT_IN_S6_SERVICES = {
   web: ['base', 'nginx', 'php-fpm'],
   worker: ['base'],
+  rust: ['base'],
 };
 
 /**
@@ -126,14 +196,24 @@ export const SCHEDULER_COMMAND = [
 ].join('\n');
 
 /**
- * Merges the custom `tasks` map with the `horizon`/`scheduler` defaults. The
- * defaults win over same-named custom tasks. With `stopContainerOnExit`
- * (workers), the container stops when Horizon or the scheduler exits.
+ * Laravel Rust's scheduler. `schedule:work` starts `schedule:run` at the
+ * start of every minute as a process of its own, which writes to the
+ * container's output, and waits for the runs in progress when it's told to
+ * stop.
+ */
+export const RUST_SCHEDULER_COMMAND = 'exec app schedule:work';
+
+/**
+ * Merges the custom `tasks` map with the `horizon`/`scheduler`/`queue`
+ * defaults. The defaults win over same-named custom tasks. With
+ * `stopContainerOnExit` (workers), the container stops when Horizon, the
+ * scheduler, or the queue worker exits.
  */
 export function buildBackgroundTasks(
   config: BackgroundTasksConfig,
-  options: { stopContainerOnExit?: boolean } = {},
+  options: { stopContainerOnExit?: boolean; runtime?: 'php' | 'rust'; label?: string } = {},
 ): Record<string, BackgroundTask> {
+  const runtime = options.runtime ?? 'php';
   const tasks: Record<string, BackgroundTask> = {
     ...((config.tasks as Record<string, BackgroundTask>) ?? {}),
   };
@@ -144,7 +224,11 @@ export function buildBackgroundTasks(
   }
 
   if (config.scheduler) {
-    tasks['laravel-scheduler'] = { command: SCHEDULER_COMMAND, ...stop };
+    tasks['laravel-scheduler'] = { command: runtime === 'rust' ? RUST_SCHEDULER_COMMAND : SCHEDULER_COMMAND, ...stop };
+  }
+
+  if (config.queue !== undefined && config.queue !== false) {
+    tasks['laravel-queue'] = { command: buildQueueCommand(runtime, options.label ?? 'workers', config.queue), ...stop };
   }
 
   return tasks;
@@ -243,6 +327,10 @@ export function writeS6TaskFiles(
     }
 
     fs.writeFileSync(path.join(tasksDir, 'finish'), finishScript(taskName, Boolean(config.stopContainerOnExit)), { mode: 0o777 });
+
+    if (config.timeoutKill !== undefined) {
+      fs.writeFileSync(path.join(tasksDir, 'timeout-kill'), `${config.timeoutKill}\n`);
+    }
 
     fs.writeFileSync(path.join(s6UserContentsPath, taskName), '');
   });

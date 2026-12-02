@@ -28,7 +28,42 @@ tests
 .vscode
 `;
 
+/**
+ * The defaults of a Laravel Rust app (`type: "rust"`). The image builds the
+ * binary and the frontend itself, so their outputs stay out (`target` can
+ * be gigabytes), as do local env files and what the app wrote to storage.
+ * `tests` stays in: Cargo refuses a manifest whose declared tests are gone.
+ */
+export const RUST_DOCKER_IGNORE_DEFAULTS = `# Added by sst-laravel: keeps local-only files and build output out of the image build.
+# Edit as needed.
+.git
+target
+node_modules
+.env
+.env.*
+public/build
+public/hot
+bootstrap/ssr
+.cargo/config.local.toml
+storage/app/*
+!storage/app/.gitignore
+storage/logs/*
+!storage/logs/.gitignore
+database/*.sqlite
+database/*.sqlite-*
+.idea
+.vscode
+`;
+
 const SST_LINES = ['', '# sst', '.sst', '', '# sst-laravel', '!.sst/laravel'];
+
+/** Whether an ignore file leaves Cargo's `target` folder out. */
+export function ignoresCargoTarget(content: string): boolean {
+  return content
+    .split('\n')
+    .map((line) => line.trim())
+    .some((line) => ['target', '/target', 'target/', '/target/', 'target/*', '/target/*', '**/target'].includes(line));
+}
 
 const isSstLine = (line: string) =>
   line === '.sst' || line === '!.sst/laravel' || line === '# sst' || line === '# sst-laravel';
@@ -47,8 +82,9 @@ export function resolveDockerIgnorePath(context: string, dockerfile: string): st
  * `.sst` lines (re)appended, so user rules are kept as they are. A missing
  * file gets the safe defaults as well. Returns `null` when nothing changes.
  */
-export function buildDockerIgnoreContent(existing: string | null): string | null {
-  const lines = (existing ?? DOCKER_IGNORE_DEFAULTS).split('\n').filter((line) => !isSstLine(line));
+export function buildDockerIgnoreContent(existing: string | null, runtime: 'php' | 'rust' = 'php'): string | null {
+  const defaults = runtime === 'rust' ? RUST_DOCKER_IGNORE_DEFAULTS : DOCKER_IGNORE_DEFAULTS;
+  const lines = (existing ?? defaults).split('\n').filter((line) => !isSstLine(line));
 
   // Drop trailing blank lines so re-running does not grow the file.
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
@@ -66,13 +102,22 @@ export function buildDockerIgnoreContent(existing: string | null): string | null
  * local-only files above. Returns a message for the deploy output when the
  * file was written.
  */
-export function ensureDockerIgnore(context: string, dockerfile: string): string | null {
+export function ensureDockerIgnore(context: string, dockerfile: string, runtime: 'php' | 'rust' = 'php'): string | null {
   const ignorePath = resolveDockerIgnorePath(context, dockerfile);
   const existing = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath).toString() : null;
-  const content = buildDockerIgnoreContent(existing);
+  const content = buildDockerIgnoreContent(existing, runtime);
+  const targetMessage = runtime === 'rust' && existing !== null && !ignoresCargoTarget(existing)
+    ? `${ignorePath} doesn't leave out Cargo's target folder, so every build sends it to Docker. Add a "target" line.`
+    : null;
 
   if (content === null) {
-    return null;
+    return targetMessage;
+  }
+
+  if (targetMessage) {
+    fs.writeFileSync(ignorePath, content);
+
+    return `Updated ${ignorePath} to exclude .sst but keep .sst/laravel for the Docker build. ${targetMessage}`;
   }
 
   fs.writeFileSync(ignorePath, content);

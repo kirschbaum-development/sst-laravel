@@ -1,6 +1,8 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { CustomResourceOptions, Input, output, Resource } from '@pulumi/pulumi';
 import { appendDependsOn, composeTransform } from './service-args.js';
+import { DEFAULT_NODE_VERSION, DEFAULT_RUST_VERSION } from './runtime.js';
 
 /** Additional extension names, passed as words to install-php-extensions. */
 export function serializePhpExtensions(extensions: string[]): string {
@@ -41,9 +43,123 @@ export function managedImageTransform(environmentFile?: Resource, user?: unknown
   };
 }
 
+/** How the Laravel Rust image builds the frontend: `config.rust.assets`. */
+export function resolveAssetsArgs(assets: string | false | undefined): { ASSETS_MODE: string; ASSETS_COMMAND: string } {
+  if (assets === undefined) {
+    return { ASSETS_MODE: 'auto', ASSETS_COMMAND: '' };
+  }
+
+  if (assets === false) {
+    return { ASSETS_MODE: 'none', ASSETS_COMMAND: '' };
+  }
+
+  if (typeof assets !== 'string' || !assets.trim() || assets.includes('\0')) {
+    throw new Error('config.rust.assets must be a shell command, or false to skip the frontend build.');
+  }
+
+  return { ASSETS_MODE: 'command', ASSETS_COMMAND: assets };
+}
+
+const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const BINARY = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;
+
+/**
+ * A Rust image tag, a Node.js image tag, or a Cargo binary name, checked
+ * now when it's a plain string, or when the Output resolves.
+ */
+function checkedName(option: string, value: Input<string>, pattern: RegExp, example: string): Input<string> {
+  const check = (resolved: unknown) => {
+    if (typeof resolved !== 'string' || !pattern.test(resolved)) {
+      throw new Error(`${option} must be a string such as ${example}, not ${JSON.stringify(resolved)}.`);
+    }
+
+    return resolved;
+  };
+
+  return typeof value === 'string' ? check(value) : output(value).apply(check);
+}
+
+/**
+ * The `VITE_*` variables, as JSON with sorted keys, for the frontend build
+ * (`SST_VITE_ENV`): Vite compiles them into the JavaScript, so they are
+ * public, and the build gets only them.
+ */
+export function serializeViteEnvironment(variables: Record<string, string | undefined>): string {
+  return JSON.stringify(Object.fromEntries(
+    Object.keys(variables)
+      .filter((key) => key.startsWith('VITE_') && variables[key] !== undefined)
+      .sort()
+      .map((key) => [key, variables[key]]),
+  ));
+}
+
+/**
+ * The paths of `config.environment.file` in the build context, relative and
+ * with `/`, one per line: the path as configured and, when it's a symlink,
+ * the file it points to. A path outside the app folder isn't in the
+ * context. Nothing without a file.
+ */
+export function environmentSourceInContext(absSitePath: string, file: unknown): string | undefined {
+  if (typeof file !== 'string' || !file) {
+    return undefined;
+  }
+
+  const inContext = (root: string, target: string) => {
+    const relative = path.relative(root, target);
+
+    return relative && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
+      ? relative.split(path.sep).join('/')
+      : undefined;
+  };
+  const real = (target: string) => {
+    try {
+      return fs.realpathSync(target);
+    } catch {
+      return undefined;
+    }
+  };
+  const configured = path.resolve(absSitePath, file);
+  const realRoot = real(absSitePath);
+  const realFile = real(configured);
+  const paths = new Set([
+    inContext(absSitePath, configured),
+    realRoot && realFile ? inContext(realRoot, realFile) : undefined,
+  ].filter((value): value is string => value !== undefined));
+
+  // The build reads the paths one per line: one with a line break would
+  // stay in its layers.
+  if ([...paths].some((value) => /[\r\n]/.test(value))) {
+    throw new Error('config.environment.file, or the file it links to, has a line break in its path, so the build could not leave it out of the image. Rename it.');
+  }
+
+  return paths.size > 0 ? [...paths].join('\n') : undefined;
+}
+
+export interface RustImageOptions {
+  /** `config.rust.version`. */
+  version?: Input<string>;
+  /** `config.rust.node`. */
+  node?: Input<string>;
+  /** `config.rust.binary`. */
+  binary?: Input<string>;
+  /** `config.rust.assets`. */
+  assets?: Input<string | false>;
+  /** The public variables of the frontend build (`serializeViteEnvironment`). */
+  viteEnvironment?: Input<string>;
+  /**
+   * `config.environment.file` in the app folder, and the file it points to
+   * (`environmentSourceInContext`): the build stages remove them right after
+   * copying the app, so no layer of the build cache SST exports has them.
+   */
+  environmentSource?: string;
+  containerType: 'web' | 'cli';
+}
+
 export interface ImageOptions {
-  /** `web` builds `Dockerfile.web`, `worker` builds `Dockerfile.worker`. */
-  role: 'web' | 'worker';
+  /** Builds `Dockerfile.<role>`: `web`, `worker`, or `rust` for Laravel Rust. */
+  role: 'web' | 'worker' | 'rust';
+  /** With `role: 'rust'`. */
+  rust?: RustImageOptions;
   /** The app folder, the Docker build context. */
   sitePath: Input<string>;
   /** The app folder as an absolute path. */
@@ -69,12 +185,41 @@ export interface ImageOptions {
 export function buildImage(options: ImageOptions) {
   // Paths in the Dockerfile are relative to the build context.
   const relative = (absolute: string) => absolute.replace(options.absSitePath, '');
+  const dockerfile = path
+    .resolve(options.packagePath, `Dockerfile.${options.role}`)
+    .replace(options.absSitePath, '.');
+
+  if (options.role === 'rust') {
+    const rust = options.rust ?? { containerType: 'web' };
+
+    return {
+      context: options.sitePath,
+      dockerfile,
+      target: 'deploy',
+      args: {
+        RUST_VERSION: checkedName('config.rust.version', rust.version ?? DEFAULT_RUST_VERSION, VERSION, '"1.100"'),
+        NODE_VERSION: checkedName('config.rust.node', rust.node ?? DEFAULT_NODE_VERSION, VERSION, '"24"'),
+        ...(rust.binary !== undefined ? { BINARY: checkedName('config.rust.binary', rust.binary, BINARY, '"example-app"') } : {}),
+        ...(typeof rust.assets === 'string' || rust.assets === false || rust.assets === undefined
+          ? resolveAssetsArgs(rust.assets)
+          : {
+              ASSETS_MODE: output(rust.assets).apply((assets) => resolveAssetsArgs(assets).ASSETS_MODE),
+              ASSETS_COMMAND: output(rust.assets).apply((assets) => resolveAssetsArgs(assets).ASSETS_COMMAND),
+            }),
+        SST_VITE_ENV: output(rust.viteEnvironment ?? '{}'),
+        ...(rust.environmentSource ? { SST_ENV_SOURCE: rust.environmentSource } : {}),
+        ...(options.buildCommands !== undefined ? { BUILD_COMMANDS: output(options.buildCommands).apply(serializeBuildCommands) } : {}),
+        ...(options.confPath ? { CONF_PATH: relative(options.confPath) } : {}),
+        CUSTOM_CONF_PATH: relative(options.servicesPath),
+        DEPLOY_PATH: relative(options.deployPath),
+        CONTAINER_TYPE: rust.containerType,
+      },
+    };
+  }
 
   return {
     context: options.sitePath,
-    dockerfile: path
-      .resolve(options.packagePath, `Dockerfile.${options.role}`)
-      .replace(options.absSitePath, '.'),
+    dockerfile,
     target: 'deploy',
     args: {
       PHP_VERSION: (options.php ?? 8.4).toString(),

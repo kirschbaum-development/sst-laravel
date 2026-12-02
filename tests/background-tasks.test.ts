@@ -8,6 +8,7 @@ import {
   assertSafeWorkerName,
   assertTaskDependencies,
   buildBackgroundTasks,
+  buildQueueCommand,
   finishScript,
   SCHEDULER_COMMAND,
   writeS6TaskFiles,
@@ -357,5 +358,41 @@ describe('writeS6TaskFiles', () => {
     expect(() =>
       writeS6TaskFiles({ nginx: { command: 'x' } }, buildPath),
     ).toThrow(/reserved/);
+  });
+});
+
+describe('buildQueueCommand', () => {
+  it('works the default connection and queue', () => {
+    expect(buildQueueCommand('rust', 'workers[queue]', true)).toBe('exec app queue:work');
+    expect(buildQueueCommand('php', 'workers[queue]', true)).toBe('exec php artisan queue:work');
+  });
+
+  it('passes the connection, queues, and concurrency', () => {
+    expect(buildQueueCommand('rust', 'w', { connection: 'sqs', queues: ['high', 'default'], concurrency: 4 }))
+      .toBe('exec app queue:work sqs --queue=high,default --concurrency=4');
+  });
+
+  it.each([
+    [{ connection: 'redis; rm -rf /' }, 'w.queue.connection must be a connection name'],
+    [{ queues: [] }, 'w.queue.queues must be a non-empty list'],
+    [{ queues: ['high', 'a b'] }, 'w.queue.queues must be a non-empty list'],
+    [{ concurrency: 0 }, 'w.queue.concurrency must be a positive whole number'],
+    [{ concurrency: 1.5 }, 'w.queue.concurrency must be a positive whole number'],
+    [{ concurrency: '4' }, 'w.queue.concurrency must be a positive whole number'],
+    [{ queue: 'default' }, 'w.queue has an unknown option: queue'],
+    ['sqs', 'w.queue must be true or { connection?, queues?, concurrency? }'],
+  ])('rejects %j', (queue, message) => {
+    expect(() => buildQueueCommand('rust', 'w', queue)).toThrow(message);
+  });
+});
+
+describe('timeout-kill', () => {
+  it('writes how long s6 waits before it kills the process, when the task has one', () => {
+    const buildPath = fs.mkdtempSync(path.join(os.tmpdir(), 's6-timeout-'));
+
+    writeS6TaskFiles({ server: { command: 'exec app', timeoutKill: 25000 }, other: { command: 'x' } }, buildPath);
+
+    expect(fs.readFileSync(path.join(buildPath, 'etc/s6-overlay/s6-rc.d/server/timeout-kill'), 'utf8')).toBe('25000\n');
+    expect(fs.existsSync(path.join(buildPath, 'etc/s6-overlay/s6-rc.d/other/timeout-kill'))).toBe(false);
   });
 });

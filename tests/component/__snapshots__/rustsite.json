@@ -1,0 +1,657 @@
+[
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustSite-WebAutoScalingCpuPolicy",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "name": "app-dev-RustSiteWebAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustSiteClusterCluster-<random>/RustSite-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "RustSite-WebAutoScalingMemoryPolicy",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "name": "app-dev-RustSiteWebAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-RustSiteClusterCluster-<random>/RustSite-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "RustSite-WebAutoScalingTarget",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-RustSiteClusterCluster-<random>/RustSite-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustSite-EcsEventsServiceEvents",
+    "parent": "RustSite",
+    "inputs": {
+      "description": "Sends the ECS events of the RustSite cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail-type": [
+          "ECS Deployment State Change",
+          "ECS Service Action"
+        ],
+        "resources": [
+          {
+            "prefix": "arn:aws:mock:us-east-1:123456789012:RustSite-ClusterCluster/"
+          }
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustSiteEcsEventsServiceEvents-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "RustSite-EcsEventsStoppedTasks",
+    "parent": "RustSite",
+    "inputs": {
+      "description": "Sends the ECS events of the RustSite cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail": {
+          "clusterArn": [
+            "arn:aws:mock:us-east-1:123456789012:RustSite-ClusterCluster"
+          ],
+          "lastStatus": [
+            "STOPPED"
+          ]
+        },
+        "detail-type": [
+          "ECS Task State Change"
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-RustSiteEcsEventsStoppedTasks-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustSite-EcsEventsServiceEventsTarget",
+    "parent": "RustSite",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEventsRecorder",
+      "rule": "app-dev-RustSiteEcsEventsServiceEvents-<random>",
+      "targetId": "app-dev-RustSiteEcsEventsServiceEventsTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "RustSite-EcsEventsStoppedTasksTarget",
+    "parent": "RustSite",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEventsRecorder",
+      "rule": "app-dev-RustSiteEcsEventsStoppedTasks-<random>",
+      "targetId": "app-dev-RustSiteEcsEventsStoppedTasksTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustSite-EcsEvents",
+    "parent": "RustSite",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustSiteClusterCluster-<random>/sst-laravel/ecs-events",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "RustSite-WebLogGroupRustSite-Web",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-RustSiteClusterCluster-<random>/app-dev-RustSiteWeb-<random>/RustSite-Web",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:ec2/securityGroup:SecurityGroup",
+    "name": "RustSite-WebLoadBalancerSecurityGroup",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "description": "Managed by SST",
+      "egress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "fromPort": 0,
+          "protocol": "-1",
+          "toPort": 0
+        }
+      ],
+      "ingress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 80,
+          "protocol": "tcp",
+          "toPort": 80
+        },
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 443,
+          "protocol": "tcp",
+          "toPort": 443
+        }
+      ],
+      "tags": {
+        "Name": "app-dev-RustSiteWebLoadBalancerSecurityGroup"
+      },
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:ecs/cluster:Cluster",
+    "name": "RustSite-ClusterCluster",
+    "parent": "RustSite-Cluster",
+    "inputs": {
+      "name": "app-dev-RustSiteClusterCluster-<random>",
+      "tags": {
+        "sst:ref:version": "2.0"
+      }
+    }
+  },
+  {
+    "type": "aws:ecs/clusterCapacityProviders:ClusterCapacityProviders",
+    "name": "RustSite-ClusterCapacityProviders",
+    "parent": "RustSite-Cluster",
+    "inputs": {
+      "capacityProviders": [
+        "FARGATE",
+        "FARGATE_SPOT"
+      ],
+      "clusterName": "app-dev-RustSiteClusterCluster-<random>"
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "RustSite-WebService",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:RustSite-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [
+        {
+          "containerName": "RustSite-Web",
+          "containerPort": 8080,
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebTargetRustSite-WebHTTP8080"
+        }
+      ],
+      "name": "RustSite-Web",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:RustSite-WebTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "RustSite-WebTask",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "LOG_FORMAT",
+                "value": "json"
+              },
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "web"
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "https://rust.example.com"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-RustSiteClusterCluster-<random>/app-dev-RustSiteWeb-<random>/RustSite-Web",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "RustSite-Web",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [],
+            "stopTimeout": 30
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebExecutionRole",
+      "family": "app-dev-RustSiteClusterCluster-<random>-RustSite-Web",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustSite-EcsEventsRole",
+    "parent": "RustSite",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "description": "Records the ECS events of the RustSite cluster (sst-laravel).",
+      "inlinePolicies": [
+        {
+          "name": "logs",
+          "policy": {
+            "Statement": [
+              {
+                "Action": [
+                  "logs:CreateLogStream",
+                  "logs:PutLogEvents"
+                ],
+                "Effect": "Allow",
+                "Resource": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEvents:*"
+              }
+            ],
+            "Version": "2012-10-17"
+          }
+        }
+      ],
+      "name": "app-dev-RustSiteEcsEventsRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustSite-WebExecutionRole",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      ],
+      "name": "app-dev-RustSiteWebExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "RustSite-WebTaskRole",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-RustSiteWebTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:lambda/function:Function",
+    "name": "RustSite-EcsEventsRecorder",
+    "parent": "RustSite",
+    "dependsOn": [
+      "RustSite-EcsEvents"
+    ],
+    "inputs": {
+      "architectures": [
+        "arm64"
+      ],
+      "code": {
+        "__pulumiArchive": true,
+        "assets": {}
+      },
+      "description": "Records the ECS events of the RustSite cluster in CloudWatch Logs (sst-laravel).",
+      "handler": "index.handler",
+      "loggingConfig": {
+        "applicationLogLevel": "INFO",
+        "logFormat": "JSON",
+        "logGroup": "/sst/cluster/app-dev-RustSiteClusterCluster-<random>/sst-laravel/ecs-events",
+        "systemLogLevel": "WARN"
+      },
+      "memorySize": 128,
+      "name": "app-dev-RustSiteEcsEventsRecorder-<random>",
+      "role": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEventsRole",
+      "runtime": "nodejs22.x",
+      "timeout": 10
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustSite-EcsEventsServiceEventsPermission",
+    "parent": "RustSite",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustSiteEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEventsServiceEvents"
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "RustSite-EcsEventsStoppedTasksPermission",
+    "parent": "RustSite",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-RustSiteEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:RustSite-EcsEventsStoppedTasks"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "RustSite-WebListenerHTTP80",
+    "parent": "RustSite-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "defaultActions": [
+        {
+          "redirect": {
+            "port": "443",
+            "protocol": "HTTPS",
+            "statusCode": "HTTP_301"
+          },
+          "type": "redirect"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebLoadBalancer",
+      "port": 80,
+      "protocol": "HTTP"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "RustSite-WebListenerHTTPS443",
+    "parent": "RustSite-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "certificateArn": "arn:aws:acm:us-east-1:123456789012:certificate/test",
+      "defaultActions": [
+        {
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebTargetRustSite-WebHTTP8080",
+          "type": "forward"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:RustSite-WebLoadBalancer",
+      "port": 443,
+      "protocol": "HTTPS",
+      "sslPolicy": "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+    }
+  },
+  {
+    "type": "aws:lb/loadBalancer:LoadBalancer",
+    "name": "RustSite-WebLoadBalancer",
+    "parent": "RustSite-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/loadBalancer:LoadBalancer\"}"
+    ],
+    "inputs": {
+      "dropInvalidHeaderFields": true,
+      "enableCrossZoneLoadBalancing": true,
+      "internal": false,
+      "loadBalancerType": "application",
+      "name": "RustSiteWebLoad-<random>",
+      "securityGroups": [
+        "RustSite-WebLoadBalancerSecurityGroup-id"
+      ],
+      "subnets": [
+        "subnet-public"
+      ]
+    }
+  },
+  {
+    "type": "aws:lb/targetGroup:TargetGroup",
+    "name": "RustSite-WebTargetRustSite-WebHTTP8080",
+    "parent": "RustSite-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/targetGroup:TargetGroup\"}"
+    ],
+    "inputs": {
+      "healthCheck": {
+        "healthyThreshold": 5,
+        "interval": 30,
+        "matcher": "200",
+        "path": "/up",
+        "timeout": 5,
+        "unhealthyThreshold": 2
+      },
+      "namePrefix": "HTTP",
+      "port": 8080,
+      "protocol": "HTTP",
+      "targetType": "ip",
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "RustSite-WebCloudmapService",
+    "parent": "RustSite-Web",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "RustSite-Web.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "RustSite-WebImageRustSite-Web",
+    "parent": "RustSite-Web",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustSite/conf",
+        "CONTAINER_TYPE": "web",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/RustSite/web",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/RustSite/deploy",
+        "NODE_VERSION": "24",
+        "RUST_VERSION": "1.100",
+        "SST_VITE_ENV": {}
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustSite-Web-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustSite-Web-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.rust"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:RustSite-Web"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "sst:aws:Cluster",
+    "name": "RustSite-Cluster",
+    "parent": "RustSite",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:LaravelService",
+    "name": "RustSite",
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "RustSite-Web",
+    "parent": "RustSite",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "RustSite-WebDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Version",
+    "name": "RustSite-ClusterVersion",
+    "parent": "RustSite-Cluster",
+    "inputs": {}
+  }
+]
