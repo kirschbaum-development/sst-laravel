@@ -12,9 +12,9 @@ These rules hold from the first step to the last:
 
 ## 1. Find the Laravel app
 
-Work from the Laravel root: the folder with `artisan` and a `composer.json` that requires `laravel/framework`. If you can't find one, stop and ask the user where the app is.
+Work from the Laravel root: the folder with `artisan` and a `composer.json` that requires `laravel/framework`, or, for a [Laravel Rust](https://laravel.com/rust) app, the folder with a `Cargo.toml` that depends on `laravel-rust` (and no `artisan`). If you can't find either, stop and ask the user where the app is.
 
-A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a [Laravel Rust](https://laravel.com/rust) app: work from that folder and deploy it with `type: "rust"`. `init`, `doctor`, and `command:run` detect it. Laravel Rust support is experimental: tell the user so before the plan. The guide in step 4 has a section on Laravel Rust apps, with what changes from a PHP app; follow it, and [Laravel Rust](rust.md).
+Deploy a Laravel Rust app with `type: "rust"`. `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect it. Laravel Rust support is experimental: tell the user so before the plan. The guide in step 4 has a section on Laravel Rust apps, with what changes from a PHP app; follow it, and [Laravel Rust](rust.md).
 
 ## 2. Install the package
 
@@ -38,7 +38,7 @@ npx sst-laravel skill:install
 
 It copies the `sst-laravel` skill from the installed package and puts it where this project manages skills:
 
-- **Laravel Boost 2.0+ set up for at least one agent** (PHP apps only) (`boost.json` lists `agents`): into `.ai/skills/sst-laravel/`, then it runs `php artisan boost:update`, so Boost installs it for those agents.
+- **Laravel Boost 2.0+ set up for at least one agent** (`boost.json` lists `agents`; PHP apps only): into `.ai/skills/sst-laravel/`, then it runs `php artisan boost:update`, so Boost installs it for those agents.
 - **Otherwise:** into `.agents/skills/sst-laravel/` and into the `skills` folder of every agent set up in the project (`.claude`, `.cursor`, `.gemini`, `.windsurf`, `.codex`).
 
 Later sessions use the skill to deploy again, check the app, or fix a failed deploy. Commit the skill files so teammates get the same skill (with Boost, `.ai/skills/sst-laravel/`; Boost regenerates the agent folders). If Boost is installed but not set up, don't run `boost:install` yourself; it asks the user which agents to configure.

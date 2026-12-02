@@ -27,8 +27,8 @@ Without a `domain`, you can use the load balancer address for testing (http only
 
 `dns: sst.cloudflare.dns()` needs a Cloudflare API token in the deploy's environment. To add the DNS records yourself instead (another DNS provider, or Cloudflare without a token):
 
-1. Request an ACM certificate for the domain, in the region you deploy to: `aws acm request-certificate --domain-name app.example.com --validation-method DNS`.
-2. Add the validation CNAME it shows (`aws acm describe-certificate`) at your DNS provider, and wait for the certificate to be issued.
+1. Request an ACM certificate for the domain, in the region you deploy to (the load balancer's): `aws acm request-certificate --domain-name app.example.com --validation-method DNS --region us-east-1`. It prints the certificate's ARN.
+2. Read the validation record with `aws acm describe-certificate --certificate-arn <arn> --region us-east-1 --query 'Certificate.DomainValidationOptions[0].ResourceRecord'`, add it at your DNS provider as a CNAME (on Cloudflare, DNS only), and wait for the certificate to be issued: `aws acm wait certificate-validated --certificate-arn <arn> --region us-east-1`.
 3. Pass the certificate with `dns: false`:
 
    ```js
@@ -41,7 +41,9 @@ Without a `domain`, you can use the load balancer address for testing (http only
    },
    ```
 
-4. Point the domain at the load balancer with a CNAME to its DNS name: the `url` a deploy without the domain printed, or `aws elbv2 describe-load-balancers --query 'LoadBalancers[].DNSName'`. On Cloudflare, make it DNS only (not proxied), so the load balancer serves the certificate. `npx sst-laravel deploy` ends by checking `/up` on the domain, and reports the app as not ready while the domain doesn't resolve, so add the record as soon as the load balancer exists.
+4. Point the domain at the load balancer with a CNAME to its DNS name, the host name alone (`MyAppWeb-123456789.us-east-1.elb.amazonaws.com`, without `http://`): from the `url` a deploy without the domain printed (`aws elbv2 describe-load-balancers` lists every load balancer in the region). On Cloudflare, make it DNS only (not proxied), so the load balancer serves the certificate. A root domain (`example.com`) can't have a CNAME, except at a provider that flattens it, as Cloudflare does.
+
+`npx sst-laravel deploy` ends by checking `/up` on the domain. While the domain doesn't resolve, it keeps checking until its timeout (30 minutes by default), then exits with an error even when the services are live. Add the record as soon as the load balancer exists; once the domain resolves, `npx sst-laravel status --stage <stage> --wait` checks the deploy without deploying again.
 
 ## Container size
 

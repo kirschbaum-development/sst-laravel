@@ -155,28 +155,57 @@ describe('applyRustLinkedResourcesEnv', () => {
 });
 
 describe('warnAboutRedisClusterMode', () => {
-  it('warns about a Redis in cluster mode, which the queue worker of Laravel Rust fails with', async () => {
+  const resolved = <T>(value: Output<T>) => new Promise<T>((resolve) => value.apply(resolve));
+
+  it('warns once when a linked Redis runs in cluster mode', async () => {
+    const pulumi = await import('@pulumi/pulumi');
+    const warned = new Promise<string>((resolve) => {
+      vi.spyOn(pulumi.log, 'warn').mockImplementation(async (message: string) => resolve(message));
+    });
+
+    try {
+      const redis = new sst.Redis({ host: output('redis.internal'), port: output(6379), username: output('default'), password: output('t') });
+      Object.assign(redis, { nodes: { cluster: { clusterEnabled: output(true) } } });
+      applyRustLinkedResourcesEnv([redis]);
+
+      expect(await warned).toContain('cluster: false');
+      expect(pulumi.log.warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('leaves PHP apps alone, whose worker doesn\'t read its signals that way', async () => {
     const pulumi = await import('@pulumi/pulumi');
     const warn = vi.spyOn(pulumi.log, 'warn').mockResolvedValue();
 
-    warnAboutRedisClusterMode({ nodes: { cluster: { clusterEnabled: output(true) } } });
-    warnAboutRedisClusterMode({ nodes: { cluster: { clusterEnabled: output(false) } } });
-    warnAboutRedisClusterMode({});
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      const redis = new sst.Redis({ host: output('redis.internal'), port: output(6379), username: output('default'), password: output('t') });
+      Object.assign(redis, { nodes: { cluster: { clusterEnabled: output(true) } } });
+      const { linkedEnvironment } = buildLinkedEnvironment([redis], {}, 'php');
+      await resolve(all(linkedEnvironment) as Output<Record<string, string>>);
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('cluster: false');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
-  it('skips the check in sst dev, where nodes.cluster throws', () => {
-    const devRedis = {
+  it('stays quiet for a Redis without cluster mode, or without nodes', async () => {
+    expect(await resolved(warnAboutRedisClusterMode({ nodes: { cluster: { clusterEnabled: output(false) } } }))).toBe(false);
+    expect(await resolved(warnAboutRedisClusterMode({}))).toBe(false);
+  });
+
+  it('skips the check in sst dev, where nodes.cluster throws, and rethrows other errors', async () => {
+    const throwing = (message: string) => ({
       nodes: {
         get cluster(): never {
-          throw new Error('Cannot access `nodes.cluster` in dev mode.');
+          throw new Error(message);
         },
       },
-    };
+    });
 
-    expect(() => warnAboutRedisClusterMode(devRedis)).not.toThrow();
+    expect(await resolved(warnAboutRedisClusterMode(throwing('Cannot access `nodes.cluster` in dev mode.')))).toBe(false);
+    expect(() => warnAboutRedisClusterMode(throwing('something else'))).toThrow('something else');
   });
 });

@@ -23,7 +23,7 @@ const app = new LaravelService("MyApp", {
 });
 ```
 
-`npx sst-laravel init` writes this setup when it finds a Laravel Rust app (a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`), along with an `infra/deploy.sh` that runs the migrations (see [Migrations](#migrations)).
+`npx sst-laravel init` writes a similar setup when it finds a Laravel Rust app (a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`): a linked Postgres, the web service without a domain, a `queue` worker that runs the queue worker and the scheduler, and an `infra/deploy.sh` that runs the migrations when a web container starts (see [Migrations](#migrations)).
 
 ## How the app is built
 
@@ -144,13 +144,13 @@ Laravel Rust connects with URLs, so linked resources set these:
 
 The app needs the matching Cargo feature of `laravel-rust`: `database-postgres` or `database-mysql`, `redis`, `sqs`, `ses`, or `s3`. AWS services use the task's IAM role: Laravel Rust's AWS clients find its credentials themselves when `AWS_ACCESS_KEY_ID` is empty or unset, as in a new app's `.env`. With a queue, an email identity, or a bucket linked, `AWS_DEFAULT_REGION` is set to the region you deploy to, over the env file's: Laravel Rust takes it over the one the AWS SDK finds, and a new app's `.env` sets `us-east-1`. Set it with `envFrom` to use another region. To queue jobs in SQS, also set `QUEUE_CONNECTION=sqs`.
 
-Create the Redis with `cluster: false`. `sst.aws.Redis` runs in cluster mode by default, where a command may only use keys of one hash slot, and Laravel Rust's queue worker reads its restart signal and paused queues in one command: in cluster mode, that fails on every poll (`CrossSlot`), so the worker logs a warning each time, and `queue:restart` and paused queues don't reach it. It still takes jobs. The deploy warns about it.
+Create the Redis with `cluster: false`. `sst.aws.Redis` runs in cluster mode by default, where a command may only use keys of one hash slot. Laravel Rust's queue worker reads its restart signal and paused queues from the default cache store in one command, so when the cache is this Redis (`CACHE_STORE=redis`), in cluster mode that fails on every poll (`CrossSlot`): the worker logs a warning each time, and `queue:restart` and paused queues don't reach it. It still takes jobs. The deploy warns when a Redis in cluster mode is linked, unless `autoInject: false` turns off the linked resources' variables.
 
 ```ts
 const redis = new sst.aws.Redis("MyRedis", { vpc, cluster: false });
 ```
 
-ElastiCache can't turn cluster mode off on an existing Redis, so for one that already runs in cluster mode, create a new one under another name (`new sst.aws.Redis("MyRedisNoCluster", { vpc, cluster: false })`), which replaces it with an empty one.
+ElastiCache can't turn cluster mode off on an existing Redis. When the cache uses one that already runs in cluster mode, create a new one under another name (`new sst.aws.Redis("MyRedisNoCluster", { vpc, cluster: false })`), which replaces it with an empty one. Adding `cluster: false` to the existing one fails the deploy. On a stage that retains its resources (`removal: "retain"`, as `init` sets for `production`), the old Redis stays in the account, and keeps costing money, until you delete it.
 
 `REDIS_URL` names database 0, so the cache uses it too, instead of the `REDIS_CACHE_DB` of a new app's `.env`.
 

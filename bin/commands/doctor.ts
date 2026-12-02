@@ -375,7 +375,7 @@ export const doctorCommand = new Command('doctor')
     }
 
     if (driverContent) {
-      const db = envValue(driverContent, 'DB_CONNECTION') ?? 'not set (a linked database sets it)';
+      const db = envValue(driverContent, 'DB_CONNECTION') ?? (rust ? 'not set (a linked database sets it)' : 'not set');
       const drivers = [
         `database: ${db}`,
         `cache: ${envValue(driverContent, 'CACHE_STORE') ?? 'not set'}`,

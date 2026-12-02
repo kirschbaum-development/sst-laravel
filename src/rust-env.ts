@@ -109,31 +109,46 @@ function applyPlanetScaleEnv(database: PlanetScaleProperties): EnvType {
     : { 'ssl-mode': 'VERIFY_IDENTITY', 'ssl-ca': path })));
 }
 
+/** The part of `sst.aws.Redis` the cluster-mode check reads. */
+export interface RedisClusterNodes {
+  nodes?: { readonly cluster?: { clusterEnabled?: Input<boolean> } };
+}
+
 /**
  * `sst.aws.Redis` runs in cluster mode by default, where a command may only
  * use keys of one hash slot. Laravel Rust's queue worker reads the restart
- * signal and the paused queues with one MGET, so in cluster mode it logs a
- * warning on every poll, and `queue:restart` and paused queues don't reach it.
+ * signal and the paused queues from the default cache store with one MGET,
+ * so when that store is this Redis, in cluster mode it logs a warning on
+ * every poll, and `queue:restart` and paused queues don't reach it. The
+ * env's `CACHE_STORE` isn't known here, so the warning says when it applies.
  *
  * In `sst dev`, `nodes.cluster` throws (the Redis is a local one), so there's
- * nothing to check.
+ * nothing to check. Any other error is rethrown.
+ *
+ * Returns whether it warned, for tests.
  */
-export function warnAboutRedisClusterMode(redis: unknown): void {
+export function warnAboutRedisClusterMode(redis: RedisClusterNodes): Output<boolean> {
   let cluster: { clusterEnabled?: Input<boolean> } | undefined;
 
   try {
-    cluster = (redis as { nodes?: { cluster?: { clusterEnabled?: Input<boolean> } } }).nodes?.cluster;
-  } catch {
-    return;
+    cluster = redis.nodes?.cluster;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('in dev mode')) {
+      return output(false);
+    }
+    throw error;
   }
 
-  if (cluster?.clusterEnabled !== undefined) {
-    output(cluster.clusterEnabled).apply((enabled) => {
-      if (enabled) {
-        log.warn('A Redis in cluster mode is linked: Laravel Rust\'s queue worker reads its restart signal and paused queues with one command over several keys, which cluster mode refuses (CrossSlot), so it logs a warning on every poll and `queue:restart` and paused queues don\'t reach it. Create it with `cluster: false`: new sst.aws.Redis("MyRedis", { vpc, cluster: false }).');
-      }
-    });
+  if (cluster?.clusterEnabled === undefined) {
+    return output(false);
   }
+
+  return output(cluster.clusterEnabled).apply((enabled) => {
+    if (enabled) {
+      log.warn('A Redis in cluster mode is linked. If the app\'s cache store is this Redis (CACHE_STORE=redis), Laravel Rust\'s queue worker reads its restart signal and paused queues with one command over several keys, which cluster mode refuses (CrossSlot): it logs a warning on every poll, and `queue:restart` and paused queues don\'t reach it. Use a Redis with `cluster: false`. Cluster mode can\'t be turned off on an existing one: adding `cluster: false` to it fails the deploy, so create a new one under another name, which starts empty. See docs/rust.md (Linked resources).');
+    }
+    return Boolean(enabled);
+  });
 }
 
 function isDatabase(link: unknown): link is Postgres | Mysql | Aurora {

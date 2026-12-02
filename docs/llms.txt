@@ -114,7 +114,8 @@ secrets in build arguments. Containers still run as www-data. See
 
 A folder whose `Cargo.toml` depends on `laravel-rust` (no `artisan`) is a
 Laravel Rust app; `init`, `doctor`, `command:run`, `env:push`, and `env:pull`
-detect it (`--runtime rust` from another folder). Guide: `rust.md`.
+detect it (`command:run`, `env:push`, and `env:pull` take `--runtime rust`
+from another folder). Guide: `rust.md`.
 Experimental: tell the user, and deploy a `dev` stage first.
 
 ```ts
@@ -145,8 +146,8 @@ const app = new LaravelService("MyApp", {
   image's. `VITE_*` values go to the frontend build: never secrets.
 - `src/app.rs` needs `middleware.trust_proxies(["10.0.0.0/8"])`.
 - Redis for Laravel Rust: `new sst.aws.Redis("MyRedis", { vpc, cluster: false })`;
-  cluster mode (SST's default) makes the worker's restart/pause check fail
-  with CrossSlot on every poll.
+  with `CACHE_STORE=redis`, cluster mode (SST's default) makes the worker's
+  restart/pause check fail with CrossSlot on every poll.
 - SQS for Laravel Rust: long polling, `new sst.aws.Queue("Jobs", { transform:
   { queue: { receiveWaitTimeSeconds: 20 } } })`; otherwise jobs can wait.
 - App needs the Cargo features of what it links: `database-postgres`,
@@ -194,8 +195,10 @@ itself (listeners, ports), use `advanced.loadBalancer`. Guide: `load-balancer.md
   state by app name + stage).
 - No migrations at startup until a persistent database exists. Without a
   database, set `SESSION_DRIVER=cookie`, `CACHE_STORE=file`,
-  `QUEUE_CONNECTION=sync` so pages still load.
-- Laravel Rust instead: `APP_KEY` from `cargo run -- key:generate --show`;
+  `QUEUE_CONNECTION=sync` so pages still load (Laravel Rust has no `file`
+  cache store: `CACHE_STORE=memory`, and no queue worker).
+- Laravel Rust instead: `APP_KEY` from `cargo run -q -- key:generate --show`
+  captured into the file, never printed;
   `trust_proxies` in `src/app.rs`; no `vendor/` or `public/build` (the image
   builds them); `.dockerignore` leaves out `target`.
 
