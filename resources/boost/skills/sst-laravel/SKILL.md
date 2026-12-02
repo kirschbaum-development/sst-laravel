@@ -304,7 +304,7 @@ If verification fails, the usual causes in order are:
 4. wrong health path (Laravel ships `/up` on recent versions — confirm the route exists);
 5. AWS keys committed in the env file (remove them and rely on the container role instead).
 
-Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
+Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down; for Laravel Rust's JSON logs, `--filter '{ $.level = "error" }'`). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
 
 Do not ask the user to diagnose an error that you can inspect with the available CLI tools. Stop only when the same blocker needs credentials, a business choice, or permission for a destructive action.
 

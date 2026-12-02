@@ -4,7 +4,6 @@ import { EXIT_ATTENTION, EXIT_ERROR, EXIT_OK, exitAfterOutput, exitWithError, in
 import { InsightsRow, insightsLogGroup, insightsTimeToIso, runInsightsQuery } from '../utils/insights.js';
 import { taskIdFromStream } from '../utils/log-events.js';
 import { LogSource, selectLogSources } from '../utils/log-sources.js';
-import { detectRuntime } from '../utils/project.js';
 import { resolveStageLogs } from '../utils/stage-logs.js';
 import { formatWindow, resolveTimeWindow } from '../utils/time.js';
 
@@ -34,11 +33,12 @@ export const errorsQuery = (limit: number) => `fields @timestamp, @log, @logStre
 | parse @message /\\[object\\] \\((?<tclass>[^(]+)\\(code/
 | parse @message / at (?<tfile>\\/[^ ]+:\\d+)\\)/
 | parse @message /(?<pclass>PHP Fatal error|PHP Parse error): +(?<pmessage>.+) in (?<pfile>\\/[^ ]+ on line \\d+|\\/[^ ]+:\\d+)/
+| parse @message /"level":"(?<rlevel>error)"/
 | fields coalesce(message, tmessage, pmessage) as errorMessage
 | fields coalesce(context.exception.class, error.type, tclass, pclass) as errorClass
 | fields coalesce(errorClass, errorMessage) as errorKey
 | fields coalesce(context.exception.file, error.location, tfile, pfile) as errorFile
-| fields coalesce(level_name, tlevel, toupper(level), "CRITICAL") as errorLevel
+| fields coalesce(level_name, tlevel, toupper(rlevel), "CRITICAL") as errorLevel
 | stats count(*) as count, min(@timestamp) as firstSeen, max(@timestamp) as lastSeen, latest(errorClass) as class, latest(errorMessage) as lastMessage, latest(@log) as lastLog, latest(@logStream) as lastStream by errorKey, errorFile, errorLevel
 | sort count desc
 | limit ${limit}`;
@@ -129,6 +129,27 @@ export function formatErrorGroups(groups: ErrorGroup[]): string[] {
   ]);
 }
 
+/**
+ * How to read the full lines of the errors: the window's logs, narrowed with
+ * the filter of the formats the errors came in. Laravel Rust's JSON logs
+ * (an error type with `::`) need a JSON filter; the PHP formats a text one.
+ */
+export function fullLinesHints(groups: ErrorGroup[], options: Pick<LogsErrorsOptions, 'stage' | 'cluster' | 'region'>, window: { start: number; end: number }): string[] {
+  const target = [
+    options.stage ? `--stage ${options.stage}` : options.cluster ? `--cluster ${options.cluster}` : '--stage <stage>',
+    ...(options.region ? [`--region ${options.region}`] : []),
+  ].join(' ');
+  const command = `npx sst-laravel logs ${target} --no-follow --start ${new Date(window.start).toISOString()} --end ${new Date(window.end).toISOString()}`;
+  const rust = groups.some((group) => group.class?.includes('::'));
+  const php = groups.some((group) => !group.class?.includes('::'));
+
+  return [
+    `Full lines: ${command}`,
+    ...(php ? [`  only the PHP errors: add --filter '?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`] : []),
+    ...(rust ? [`  only the Laravel Rust errors: add --filter '{ $.level = "error" }'`] : []),
+  ];
+}
+
 export const logsErrorsCommand = new Command('logs:errors')
   .description('Summarise the Laravel and PHP errors of a window with CloudWatch Logs Insights: grouped, with counts and first and last seen. Exits 1 when there are any.')
   .argument('[service]', 'web, reverb, worker (every worker), a worker name, or another task in the cluster (default: all)')
@@ -165,8 +186,7 @@ export const logsErrorsCommand = new Command('logs:errors')
       } else {
         console.log(`${total} error${total === 1 ? '' : 's'} in ${groups.length} group${groups.length === 1 ? '' : 's'} from ${formatWindow(window)}${truncated ? ` (the top ${limit}; raise --limit for more)` : ''}:`);
         formatErrorGroups(groups).forEach((line) => console.log(line));
-        const filter = detectRuntime(process.cwd()) === 'rust' ? `'{ $.level = "error" }'` : `'?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`;
-        console.log(`Full lines: npx sst-laravel logs --stage ${options.stage ?? '<stage>'} --no-follow --start ${new Date(window.start).toISOString()} --end ${new Date(window.end).toISOString()} --filter ${filter}`);
+        fullLinesHints(groups, options, window).forEach((line) => console.log(line));
       }
 
       await exitAfterOutput(groups.length > 0 ? EXIT_ATTENTION : EXIT_OK);
