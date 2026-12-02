@@ -103,7 +103,7 @@ What changes in the steps of this guide:
   fi
   ```
 
-  It only fills a single empty `APP_KEY=` line and leaves any other value alone. Compile errors show, and on any failure it exits nonzero with `.env.dev` unchanged. It replaces the file in one step, from a private copy, so `.env.dev` ends up readable only by its owner.
+  It only fills a single empty `APP_KEY=` line and leaves any other value alone. Compile errors show, and when key generation or the replacement fails, it exits nonzero with `.env.dev` unchanged. It replaces the file in one step, from a private copy, so `.env.dev` ends up readable only by its owner.
 
   Don't use `laravel key:generate`: the `laravel` on the PATH may be Laravel's PHP installer, which has no such command. Leave a local `APP_URL` as it is: the containers get the web service's URL, and `doctor`'s warning about it can wait for a domain. Keep `LOG_CHANNEL=stderr`, as a new app's `.env.example` has it; the logs go to CloudWatch as JSON (`LOG_FORMAT=json`). With a linked database, leave out `DB_CONNECTION` and `DATABASE_URL`, which it sets (`doctor` then shows the database driver as not set, which is expected); without one, see the no-database option in [Database choices](#database-choices). Leave out `REDIS_URL` and the other variables linked resources set. Without a linked Redis, remove `REDIS_URL` unless a driver uses a Redis elsewhere. The empty `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of `.env.example` can stay: empty, the app uses the task's IAM role.
 - **Trusted proxies** go in `src/app.rs`: `middleware.trust_proxies(["10.0.0.0/8"])`. The load balancer checks `/up`, which needs `.health("/up")` in the routing, as a new app has.
