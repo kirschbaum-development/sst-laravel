@@ -7,6 +7,7 @@ import { findSstConfig, extractSstProjectName, extractVaultPathOptions, resolveV
 import { pullSecrets, getSecretInfo, listAvailableStages } from '../../src/secrets-manager.js';
 import { toEnvFileContent } from '../../src/dotenv.js';
 import { toDotenvyFileContent } from '../../src/dotenvy.js';
+import { toGodotenvFileContent, toGodotenvValue } from '../../src/godotenv.js';
 import { resolveRuntimeOption } from '../utils/project.js';
 
 export const envPullCommand = new Command('env:pull')
@@ -15,7 +16,7 @@ export const envPullCommand = new Command('env:pull')
   .option('-p, --path <path>', 'Secrets Manager path (default: the RemoteEnvVault path in sst.config.ts, or /{app}/{stage}/env)')
   .option('-o, --output <file>', 'Output file path (default: .env.{stage})')
   .option('-f, --force', 'Overwrite existing file without confirmation')
-  .option('--runtime <runtime>', 'php or rust: how to write the file (default: detected from the current folder)')
+  .option('--runtime <runtime>', 'php, rust, or go: how to write the file (default: detected from the current folder)')
   .action(async (options: { stage?: string; path?: string; output?: string; force?: boolean; runtime?: string }) => {
     try {
       const configPath = findSstConfig();
@@ -109,11 +110,22 @@ export const envPullCommand = new Command('env:pull')
 
       // Convert to .env format and write
       // Written so the app reads back exactly these values: Laravel Rust
-      // reads .env files with other rules than Laravel.
-      const envContent = resolveRuntimeOption(options.runtime, process.cwd()) === 'rust'
+      // and Laravel Go read .env files with other rules than Laravel.
+      const runtime = resolveRuntimeOption(options.runtime, process.cwd());
+      const envContent = runtime === 'rust'
         ? toDotenvyFileContent(secrets)
-        : toEnvFileContent(secrets);
+        : runtime === 'go'
+          ? toGodotenvFileContent(secrets)
+          : toEnvFileContent(secrets);
       fs.writeFileSync(outputPath, envContent + '\n');
+
+      if (runtime === 'go') {
+        const leftOut = Object.keys(secrets).filter((key) => toGodotenvValue(secrets[key]) === undefined);
+
+        if (leftOut.length > 0) {
+          console.warn(`Warning: ${leftOut.join(', ')} ${leftOut.length === 1 ? 'is' : 'are'} left out of ${outputFile}: Laravel Go can't read ${leftOut.length === 1 ? 'its value' : 'their values'} back from a .env file (a value that ends with " or \\ and has a ' or a line break).`);
+        }
+      }
 
       console.log(`Successfully pulled ${Object.keys(secrets).length} variables to ${outputFile}`);
     } catch (error) {

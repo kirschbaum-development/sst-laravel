@@ -3,7 +3,18 @@ import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { envValue, isGitIgnored, rustAppChecks, rustAppUrlCheck, rustHealthRouteCheck, secretEnvFiles } from '../bin/commands/doctor';
+import {
+  envValue,
+  goAppChecks,
+  goDatabaseDriverCheck,
+  goHealthRouteCheck,
+  goVersionCheck,
+  isGitIgnored,
+  rustAppChecks,
+  rustAppUrlCheck,
+  rustHealthRouteCheck,
+  secretEnvFiles,
+} from '../bin/commands/doctor';
 
 const makeRepo = (gitignore: string, files: string[] = []): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-'));
@@ -82,6 +93,62 @@ describe('rustAppUrlCheck', () => {
   it('accepts a public URL, a localhost lookalike included', () => {
     expect(rustAppUrlCheck('APP_URL=https://localhost.example.com\n', '.env.dev')).toBeNull();
     expect(rustAppUrlCheck('APP_URL=https://app.example.com\n', '.env.dev')).toBeNull();
+  });
+});
+
+describe('Laravel Go checks', () => {
+  const bootstrap = (extra = '') => `func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{
+			Web:    routes.Web,
+			Health: "/up",
+		},
+		Drivers: []db.Driver{postgres.Driver},
+		${extra}
+	}
+}`;
+
+  it('checks the health route of bootstrap/app.go against the one the load balancer checks', () => {
+    expect(goHealthRouteCheck(bootstrap(), '').status).toBe('ok');
+    expect(goHealthRouteCheck(bootstrap().replace('"/up"', '"/healthz"'), '')).toMatchObject({ status: 'warn', detail: expect.stringContaining('path: "/healthz"') });
+    expect(goHealthRouteCheck('// Health: "/up"', '')).toMatchObject({ status: 'warn', detail: expect.stringContaining('no `Health: "/up"`') });
+  });
+
+  it('asks for the driver of the database sst.config.ts creates', () => {
+    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Postgres("DB", { vpc })')?.status).toBe('ok');
+    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Mysql("DB", { vpc })')).toMatchObject({ status: 'fix', detail: expect.stringContaining('mysql.Driver') });
+    expect(goDatabaseDriverCheck(bootstrap(), '// new sst.aws.Mysql("DB", { vpc })')).toBeNull();
+  });
+
+  it("checks that the image's Go is new enough for go.mod", () => {
+    expect(goVersionCheck('module app\n\ngo 1.27\n', '').status).toBe('ok');
+    expect(goVersionCheck('module app\n\ngo 1.28.1\n', '')).toMatchObject({ status: 'fix', detail: expect.stringContaining('config.go.version: "1.28"') });
+    expect(goVersionCheck('module app\n\ngo 1.28.1\n', 'config: { go: { version: "1.28" } }').status).toBe('ok');
+    expect(goVersionCheck('module app\n\ngo 1.27\ntoolchain go1.29.0\n', '').status).toBe('fix');
+  });
+
+  it('asks for go.sum, and for a .dockerignore that leaves out a local binary', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-go-'));
+    fs.writeFileSync(path.join(dir, 'go.mod'), 'module app\n\ngo 1.27\n');
+    fs.writeFileSync(path.join(dir, '.dockerignore'), 'node_modules\n');
+    fs.writeFileSync(path.join(dir, 'app'), '');
+
+    expect(goAppChecks(dir, '').map(({ label, status }) => [label, status])).toEqual([['Go version', 'ok'], ['go.sum', 'fix'], ['.dockerignore', 'warn']]);
+
+    fs.writeFileSync(path.join(dir, 'go.sum'), '');
+    fs.appendFileSync(path.join(dir, '.dockerignore'), '/app\n');
+    expect(goAppChecks(dir, '').map(({ status }) => status)).toEqual(['ok', 'ok']);
+
+    // A package folder named app isn't the binary: `/app` would leave it out.
+    const withPackage = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-go-'));
+    fs.writeFileSync(path.join(withPackage, 'go.sum'), '');
+    fs.writeFileSync(path.join(withPackage, '.dockerignore'), 'node_modules\n');
+    fs.mkdirSync(path.join(withPackage, 'app'));
+    expect(goAppChecks(withPackage, '').map(({ label }) => label)).not.toContain('.dockerignore');
+  });
+
+  it('names Laravel Go in the APP_URL warning', () => {
+    expect(rustAppUrlCheck('APP_URL=http://localhost:8000\n', '.env.dev', 'Laravel Go')!.detail).toContain('Laravel Go answers 400');
   });
 });
 

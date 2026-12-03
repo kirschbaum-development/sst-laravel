@@ -247,8 +247,8 @@ const LEVEL = /\.(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY):/;
 
 /**
  * The Laravel level of a line: `level_name` of Monolog's JSON logs, the
- * `level` of Laravel Rust's (`error`, as `ERROR`), or the `env.LEVEL:` of
- * text logs.
+ * `level` of Laravel Rust's and Go's (`error`, as `ERROR`), or the
+ * `env.LEVEL:` of text logs.
  */
 export function lineLevel(line: LogLine): string | undefined {
   const level = line.json?.level_name;

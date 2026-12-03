@@ -139,6 +139,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
 import * as pulumi from '@pulumi/pulumi';
 import { buildEnvFileContent, classifyAppUrl, EnvFile, envFileProvider, ResolvedEnvFileInputs } from '../src/env-file-resource';
 import { loadDotenvyFile } from '../src/dotenvy';
+import { parseGodotenvFile } from '../src/godotenv';
 
 const HEADER = '# --- SST-LARAVEL AUTO-INJECTED VARIABLES ---';
 
@@ -562,6 +563,36 @@ describe('the env file of a Laravel Rust app', () => {
     await envFileProvider.create!(inputs);
 
     expect(loadDotenvyFile(fs.readFileSync(inputs.envFilePath, 'utf8'))).toMatchObject({ APP_KEY: 'x', TABBED: 'a\tb', ENDS: 'x\\' });
+  });
+
+  it('reads a Laravel Go source the way godotenv does: the last value wins, ${VAR} from the file only', async () => {
+    const inputs = rustInputs([
+      'APP_KEY=base64:test',
+      'A=first',
+      'A=second',
+      'B=$A',
+      'PASSWORD=\'p$ss#1\'',
+      'VITE_REVERB_HOST="${REVERB_HOST}"',
+      'SERVER_PORT=8000',
+    ].join('\n'), { runtime: 'go', objectKey: 'env/go.env' });
+    const { outs } = await envFileProvider.create!(inputs);
+    const uploaded = Object.fromEntries(aws.objects.get('env/go.env')!.body.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+
+    expect(uploaded).toMatchObject({ APP_KEY: 'base64:test', A: 'second', B: 'second', PASSWORD: 'p$ss#1', VITE_REVERB_HOST: '', LOG_FORMAT: 'json' });
+    expect(uploaded).not.toHaveProperty('SERVER_PORT');
+    expect(outs).toMatchObject({ ignoredVariables: ['SERVER_PORT'], appUrlStatus: 'missing' });
+  });
+
+  it("fails the deploy on a file Laravel Go can't read", async () => {
+    await expect(envFileProvider.create!(rustInputs('DB_PASSWORD="unterminated', { runtime: 'go' })))
+      .rejects.toThrow(/^Laravel Go can't read the environment file: unterminated quoted value/);
+  });
+
+  it('writes a file Laravel Go reads back exactly without storage, under sst dev', async () => {
+    const inputs = rustInputs("APP_KEY=x\nQUOTE='it\"s'\nDOLLAR='a$B'", { runtime: 'go', storage: undefined, objectKey: undefined });
+    await envFileProvider.create!(inputs);
+
+    expect(parseGodotenvFile(fs.readFileSync(inputs.envFilePath, 'utf8'))).toMatchObject({ APP_KEY: 'x', QUOTE: 'it"s', DOLLAR: 'a$B' });
   });
 
   it("leaves a PHP app's resource as it was: no Laravel Rust outputs, and a no-op diff", async () => {

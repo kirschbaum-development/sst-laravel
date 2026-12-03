@@ -107,7 +107,7 @@ function newestMtime(dir: string, budget = { files: 5000 }): number {
  * production. It says what the value is, never the value, which may hold a
  * token.
  */
-export function rustAppUrlCheck(content: string, source: string): CheckResult | null {
+export function rustAppUrlCheck(content: string, source: string, framework = 'Laravel Rust'): CheckResult | null {
   const status = classifyAppUrl(envValue(content, 'APP_URL') ?? undefined);
 
   if (status === 'usable') {
@@ -117,8 +117,135 @@ export function rustAppUrlCheck(content: string, source: string): CheckResult | 
   return {
     label: `APP_URL (${source})`,
     status: 'warn',
-    detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — Laravel Rust answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, so it can stay until the app has its own domain; then set it to that URL`,
+    detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — ${framework} answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, so it can stay until the app has its own domain; then set it to that URL`,
   };
+}
+
+/** The path sst.config.ts health-checks the web service at: `/up`, or `healthCheck: { path }`. */
+function checkedHealthPath(sstConfig: string): string {
+  return stripComments(sstConfig).match(/healthCheck\s*:\s*\{[^}]*\bpath\s*:\s*["']([^"']+)["']/)?.[1] ?? '/up';
+}
+
+/** A Go source file without its comments, for a quick look at its options. */
+function stripGoComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+}
+
+/**
+ * Whether a Laravel Go app answers the load balancer's health check: the
+ * `Health` route bootstrap/app.go registers against the path sst.config.ts
+ * checks. Only a warning: the options may be built elsewhere.
+ */
+export function goHealthRouteCheck(bootstrapApp: string, sstConfig: string): CheckResult {
+  const route = stripGoComments(bootstrapApp).match(/\bHealth\s*:\s*"([^"]*)"/)?.[1];
+  const checked = checkedHealthPath(sstConfig);
+
+  if (route === checked) {
+    return { label: 'Health route', status: 'ok', detail: `${route} is registered (the load balancer checks it)` };
+  }
+
+  return {
+    label: 'Health route',
+    status: 'warn',
+    detail: route === undefined
+      ? `no \`Health: "${checked}"\` in the Routes of bootstrap/app.go — the load balancer checks ${checked}; unless the app registers it elsewhere, add it or the web containers fail their health check`
+      : `the app answers health checks at ${route}, the load balancer checks ${checked} — set \`web.healthCheck: { path: "${route}" }\` in sst.config.ts`,
+  };
+}
+
+/**
+ * Whether bootstrap/app.go lists the driver of each database sst.config.ts
+ * creates: Laravel Go compiles only the drivers in `Drivers`, and a new app
+ * lists only PostgreSQL's, so a MySQL database needs `mysql.Driver`.
+ */
+export function goDatabaseDriverCheck(bootstrapApp: string, sstConfig: string): CheckResult | null {
+  const config = stripComments(sstConfig);
+  const app = stripGoComments(bootstrapApp);
+  const needed = [
+    ...(/new\s+sst\.aws\.Postgres\s*\(|engine\s*:\s*["']postgres/.test(config) ? ['postgres'] : []),
+    ...(/new\s+sst\.aws\.Mysql\s*\(|engine\s*:\s*["']mysql/.test(config) ? ['mysql'] : []),
+  ];
+
+  if (needed.length === 0) {
+    return null;
+  }
+
+  const missing = needed.filter((driver) => !new RegExp(`\\b${driver}\\.Driver\\b`).test(app));
+
+  return missing.length === 0
+    ? { label: 'Database driver', status: 'ok', detail: `bootstrap/app.go lists ${needed.map((driver) => `${driver}.Driver`).join(' and ')}` }
+    : {
+        label: 'Database driver',
+        status: 'fix',
+        detail: `sst.config.ts creates a ${missing.map((driver) => (driver === 'mysql' ? 'MySQL' : 'PostgreSQL')).join(' and a ')} database, but bootstrap/app.go doesn't list ${missing.map((driver) => `${driver}.Driver`).join(' or ')} in Drivers — add it (import go.laravel.com/db/${missing[0]}) and run \`go mod tidy\`, or the app stops when it starts`,
+      };
+}
+
+/** `major.minor` of a Go version (`1.27`, `1.27.4`, `go1.27rc1`). */
+function goMinor(version: string): [number, number] | null {
+  const match = version.match(/(\d+)\.(\d+)/);
+  return match ? [Number(match[1]), Number(match[2])] : null;
+}
+
+/**
+ * Whether the image's Go (`config.go.version`, 1.27 by default) is at least
+ * the `go` (or `toolchain`) version go.mod asks for: the image builds with
+ * its own Go (GOTOOLCHAIN=local).
+ */
+export function goVersionCheck(goMod: string, sstConfig: string, defaultVersion = '1.27'): CheckResult {
+  const lines = goMod.replace(/\/\/[^\n]*/g, '');
+  const required = lines.match(/^toolchain\s+go(\S+)/m)?.[1] ?? lines.match(/^go\s+(\S+)/m)?.[1];
+  const configured = stripComments(sstConfig).match(/\bgo\s*:\s*\{[^}]*\bversion\s*:\s*["']([^"']+)["']/)?.[1];
+  const image = configured ?? defaultVersion;
+  const need = required ? goMinor(required) : null;
+  const have = goMinor(image);
+
+  if (!need || !have) {
+    return { label: 'Go version', status: 'ok', detail: `the image builds with Go ${image}` };
+  }
+
+  const enough = have[0] > need[0] || (have[0] === need[0] && have[1] >= need[1]);
+
+  return enough
+    ? { label: 'Go version', status: 'ok', detail: `go.mod needs Go ${required}; the image builds with ${image}` }
+    : {
+        label: 'Go version',
+        status: 'fix',
+        detail: `go.mod needs Go ${required}, the image builds with ${image} — set \`config.go.version: "${need[0]}.${need[1]}"\` in sst.config.ts`,
+      };
+}
+
+/** What a Laravel Go app needs to build in the image. */
+export function goAppChecks(cwd: string, sstConfig: string): CheckResult[] {
+  const results: CheckResult[] = [];
+  const goMod = readFileIfExists(path.join(cwd, 'go.mod')) ?? '';
+
+  results.push(goVersionCheck(goMod, sstConfig));
+
+  results.push({
+    label: 'go.sum',
+    status: fs.existsSync(path.join(cwd, 'go.sum')) ? 'ok' : 'fix',
+    detail: fs.existsSync(path.join(cwd, 'go.sum'))
+      ? 'present (the image builds with the versions it lists)'
+      : 'missing — run `go mod tidy` and commit go.sum; the image build fails without it',
+  });
+
+  // `go build -o app .` writes the binary into the build context. Only a
+  // file: a folder named `app` is a package, which `/app` would leave out.
+  const dockerIgnore = readFileIfExists(path.join(cwd, '.dockerignore'));
+  const binary = path.join(cwd, 'app');
+  if (dockerIgnore !== null && fs.existsSync(binary) && fs.statSync(binary).isFile()) {
+    const ignoresBinary = dockerIgnore.split('\n').map((line) => line.trim()).some((line) => ['app', '/app'].includes(line));
+    if (!ignoresBinary) {
+      results.push({
+        label: '.dockerignore',
+        status: 'warn',
+        detail: "doesn't leave out the local `app` binary — add an `/app` line, or every build sends it to Docker",
+      });
+    }
+  }
+
+  return results;
 }
 
 /**
@@ -178,7 +305,11 @@ export const doctorCommand = new Command('doctor')
     const cwd = process.cwd();
     const results: CheckResult[] = [];
     const stage = options.stage;
-    const rust = detectRuntime(cwd) === 'rust';
+    const runtime = detectRuntime(cwd);
+    const rust = runtime === 'rust';
+    const go = runtime === 'go';
+    // Laravel Rust or Laravel Go: the image builds the binary and the frontend.
+    const binary = rust || go;
 
     // Tools
     if (rust) {
@@ -188,6 +319,14 @@ export const doctorCommand = new Command('doctor')
         label: 'Cargo',
         status: cargoVersion !== null ? 'ok' : 'warn',
         detail: cargoVersion ?? 'not found — the deploy builds the app in the image, but `sst dev` and `laravel` commands need Rust (https://rustup.rs)',
+      });
+    } else if (go) {
+      // The image builds the binary; go is for `sst dev` and the app's own commands.
+      const goVersion = runCommand('go version');
+      results.push({
+        label: 'Go',
+        status: goVersion !== null ? 'ok' : 'warn',
+        detail: goVersion ?? 'not found — the deploy builds the app in the image, but `sst dev` and `laravel` commands need Go (https://go.dev/dl/)',
       });
     } else {
       const phpVersion = runCommand('php --version');
@@ -261,6 +400,8 @@ export const doctorCommand = new Command('doctor')
     // Laravel app
     if (rust) {
       results.push({ label: 'Laravel Rust app', status: 'ok', detail: 'laravel-rust found in Cargo.toml' });
+    } else if (go) {
+      results.push({ label: 'Laravel Go app', status: 'ok', detail: 'go.laravel.com found in go.mod' });
     } else {
       const composer = readFileIfExists(path.join(cwd, 'composer.json'));
       const isLaravel = composer !== null && composer.includes('laravel/framework');
@@ -288,8 +429,15 @@ export const doctorCommand = new Command('doctor')
       results.push(...rustAppChecks(cwd));
     }
 
+    const sstConfigPath = findSstConfig();
+    const sstConfig = sstConfigPath ? fs.readFileSync(sstConfigPath, 'utf-8') : '';
+
+    if (go) {
+      results.push(...goAppChecks(cwd, sstConfig));
+    }
+
     // The PHP image copies the local vendor folder and built assets as they are.
-    if (!rust) {
+    if (!binary) {
       const vendorInstalled = fs.existsSync(path.join(cwd, 'vendor', 'autoload.php'));
       results.push({
         label: 'Composer dependencies',
@@ -300,8 +448,8 @@ export const doctorCommand = new Command('doctor')
       });
     }
 
-    // A Laravel Rust image builds the frontend itself.
-    const usesVite = !rust && fs.readdirSync(cwd).some((name) => /^vite\.config\.(js|ts|mjs|cjs|mts)$/.test(name));
+    // A Laravel Rust or Go image builds the frontend itself.
+    const usesVite = !binary && fs.readdirSync(cwd).some((name) => /^vite\.config\.(js|ts|mjs|cjs|mts)$/.test(name));
     if (usesVite) {
       const manifest = path.join(cwd, 'public', 'build', 'manifest.json');
       if (!fs.existsSync(manifest)) {
@@ -347,7 +495,7 @@ export const doctorCommand = new Command('doctor')
       // The image copies the local vendor folder, whose platform check
       // expects the PHP it was installed with.
       const configuredPhp = fs.readFileSync(configPath, 'utf-8').match(/\bphp\s*:\s*['"]?(\d+\.\d+)/)?.[1];
-      const localPhp = rust ? null : localPhpVersion();
+      const localPhp = binary ? null : localPhpVersion();
       if (configuredPhp && localPhp && configuredPhp !== localPhp) {
         results.push({
           label: 'PHP version',
@@ -375,7 +523,11 @@ export const doctorCommand = new Command('doctor')
     }
 
     if (driverContent) {
-      const db = envValue(driverContent, 'DB_CONNECTION') ?? (rust ? 'not set (a linked database sets it)' : 'not set');
+      // Laravel Go picks the database by DATABASE_URL's scheme; never show the URL.
+      const goDatabase = envValue(driverContent, 'DATABASE_URL')?.match(/^([a-z][a-z0-9+.-]*):/i)?.[1].toLowerCase();
+      const db = go
+        ? (goDatabase ?? 'not set (a linked database sets DATABASE_URL)')
+        : envValue(driverContent, 'DB_CONNECTION') ?? (rust ? 'not set (a linked database sets it)' : 'not set');
       const drivers = [
         `database: ${db}`,
         `cache: ${envValue(driverContent, 'CACHE_STORE') ?? 'not set'}`,
@@ -413,11 +565,24 @@ export const doctorCommand = new Command('doctor')
             status: 'fix',
             detail: rust
               ? `empty — run \`cargo run -- key:generate --show\` and set APP_KEY in ${driverSource}`
-              : `empty — run \`php artisan key:generate --env=${stage}\``,
+              : go
+                ? `empty — run \`go run . key:generate --show\` (or \`laravel key:generate --show\`) and set APP_KEY in ${driverSource}`
+                : `empty — run \`php artisan key:generate --env=${stage}\``,
           });
         }
 
-        const appUrlCheck = rust ? rustAppUrlCheck(driverContent, driverSource) : null;
+        // In Laravel Go, DB_CONNECTION names one of the app's own
+        // connections: `pgsql` or `mysql` from a PHP habit stops it.
+        const dbConnection = go ? envValue(driverContent, 'DB_CONNECTION') : null;
+        if (dbConnection) {
+          results.push({
+            label: `DB_CONNECTION (${driverSource})`,
+            status: 'fix',
+            detail: `set to "${dbConnection}" — in Laravel Go it names one of the connections bootstrap/app.go adds to cfg.Database.Connections, and the app stops when it names another; remove it unless it names one of yours (DATABASE_URL is the default connection)`,
+          });
+        }
+
+        const appUrlCheck = binary ? rustAppUrlCheck(driverContent, driverSource, go ? 'Laravel Go' : 'Laravel Rust') : null;
         if (appUrlCheck) {
           results.push(appUrlCheck);
         }
@@ -441,7 +606,26 @@ export const doctorCommand = new Command('doctor')
       });
     }
 
-    const bootstrapApp = rust ? null : readFileIfExists(path.join(cwd, 'bootstrap', 'app.php'));
+    const bootstrapAppGo = go ? readFileIfExists(path.join(cwd, 'bootstrap', 'app.go')) : null;
+    if (bootstrapAppGo !== null) {
+      results.push(goHealthRouteCheck(bootstrapAppGo, sstConfig));
+
+      const driverCheck = goDatabaseDriverCheck(bootstrapAppGo, sstConfig);
+      if (driverCheck) {
+        results.push(driverCheck);
+      }
+
+      const trustsProxies = /\bProxies\s*=/.test(stripGoComments(bootstrapAppGo));
+      results.push({
+        label: 'Trusted proxies',
+        status: trustsProxies ? 'ok' : 'warn',
+        detail: trustsProxies
+          ? 'm.Proxies is set (needed behind the load balancer)'
+          : 'missing — add `m.Proxies = []string{"10.0.0.0/8"}` (the VPC\'s range) to the Middleware of bootstrap/app.go, or r.IP() is the load balancer and generated URLs use http',
+      });
+    }
+
+    const bootstrapApp = binary ? null : readFileIfExists(path.join(cwd, 'bootstrap', 'app.php'));
     if (bootstrapApp) {
       const trustsProxies = bootstrapApp.includes('trustProxies');
       results.push({

@@ -85,9 +85,9 @@ Creates a new Laravel component for deploying Laravel applications to AWS Fargat
 ## LaravelArgs
 
 ### `type`
-- **Type:** `'php' | 'rust'`
+- **Type:** `'php' | 'rust' | 'go'`
 - **Default:** `'php'`
-- **Description:** What the app is written in: `php` for Laravel, or `rust` for [Laravel Rust](https://laravel.com/rust) (experimental). A Laravel Rust app is built from its source in the image (`cargo build --release` and the frontend build), and runs its binary as the web server, queue worker, and scheduler. See `config.rust` and [Laravel Rust](rust.md). A plain string, not an `Input`. With `rust`, `config.php`, `config.opcache`, `config.phpExtensions`, `config.environment.inImage`, `horizon`, and `web.accessLogs` are errors.
+- **Description:** What the app is written in: `php` for Laravel, `rust` for [Laravel Rust](https://laravel.com/rust), or `go` for [Laravel Go](https://laravel.com/go) (both experimental). A Laravel Rust or Go app is built from its source in the image (`cargo build --release` or `go build`, and the frontend build), and runs its binary as the web server, queue worker, and scheduler. See `config.rust`, `config.go`, [Laravel Rust](rust.md), and [Laravel Go](go.md). A plain string, not an `Input`. With `rust` or `go`, `config.php`, `config.opcache`, `config.phpExtensions`, `config.environment.inImage`, `horizon`, and `web.accessLogs` are errors; with `go`, `reverb` is too.
 
 ```ts
 new LaravelService("MyApp", {
@@ -287,7 +287,7 @@ web: {
 
 #### `web.healthCheck`
 - **Type:** `Input<LaravelHealthCheck>`
-- **Description:** Load balancer health check applied to the default forward port (`8080/http`). Shorthand so you don't have to set the full `advanced.loadBalancer` config just to set a path. Ignored when `advanced.loadBalancer` is provided — configure its `health` directly in that case. A Laravel Rust app (`type: "rust"`) is checked at `/up`, which it registers with `.health("/up")` in `src/app.rs`, unless this sets another `path`: its other routes answer 400 to the load balancer, which sends the container's IP address as the host.
+- **Description:** Load balancer health check applied to the default forward port (`8080/http`). Shorthand so you don't have to set the full `advanced.loadBalancer` config just to set a path. Ignored when `advanced.loadBalancer` is provided — configure its `health` directly in that case. A Laravel Rust or Go app (`type: "rust"` or `"go"`) is checked at `/up`, which it registers with `.health("/up")` in `src/app.rs` or `Health: "/up"` in `bootstrap/app.go`, unless this sets another `path`: its other routes answer 400 to the load balancer, which sends the container's IP address as the host.
 
 **Example:**
 ```typescript
@@ -417,7 +417,7 @@ web: {
 #### `web.queue`
 - **Type:** `boolean | LaravelQueueWorkerArgs`
 - **Default:** `false`
-- **Description:** Run a queue worker as a supervised background process inside the web container: `php artisan queue:work`, or `app queue:work` in a Laravel Rust app. s6 restarts it in place when it exits. See [`workers[].queue`](#workersqueue) for the options.
+- **Description:** Run a queue worker as a supervised background process inside the web container: `php artisan queue:work`, or `app queue:work` in a Laravel Rust or Go app. s6 restarts it in place when it exits. See [`workers[].queue`](#workersqueue) for the options.
 
 #### `web.horizon`
 - **Type:** `Input<boolean>`
@@ -427,11 +427,11 @@ web: {
 #### `web.scheduler`
 - **Type:** `Input<boolean>`
 - **Default:** `false`
-- **Description:** Run the Laravel scheduler as a supervised background process inside the web container: `php artisan schedule:run` at the start of every minute, like `schedule:work`, but with the output and errors of the tasks apart, so the JSON log lines of a task stay whole. If the web service scales beyond one container, every replica runs the scheduler — use `onOneServer()` with a shared cache store on your scheduled jobs. In a Laravel Rust app, `app schedule:work`, which does the same (use `on_one_runner()`).
+- **Description:** Run the Laravel scheduler as a supervised background process inside the web container: `php artisan schedule:run` at the start of every minute, like `schedule:work`, but with the output and errors of the tasks apart, so the JSON log lines of a task stay whole. If the web service scales beyond one container, every replica runs the scheduler — use `onOneServer()` with a shared cache store on your scheduled jobs. In a Laravel Rust or Go app, `app schedule:work`, which does the same (use `on_one_runner()`, or `OnOneRunner` in Laravel Go).
 
 #### `web.tasks`
 - **Type:** `Input<{ [key: string]: Input<{ command: Input<string>; dependencies?: Input<string[]> }> }>`
-- **Description:** Custom long-running commands supervised inside the web container, keyed by task name. `dependencies` lists services that must start first: other tasks of the same container, `base` (s6-overlay's setup, which every task depends on anyway), `nginx`, and `php-fpm`. A dependency on anything else fails the deploy before anything is built. In a Laravel Rust app, the server is the `laravel-server` task, which other tasks may depend on and which no task may be named; run the app's commands as `app <command>`.
+- **Description:** Custom long-running commands supervised inside the web container, keyed by task name. `dependencies` lists services that must start first: other tasks of the same container, `base` (s6-overlay's setup, which every task depends on anyway), `nginx`, and `php-fpm`. A dependency on anything else fails the deploy before anything is built. In a Laravel Rust or Go app, the server is the `laravel-server` task, which other tasks may depend on and which no task may be named; run the app's commands as `app <command>`.
 
 **Example:**
 ```typescript
@@ -478,10 +478,10 @@ web: {
 #### `workers[].queue`
 - **Type:** `boolean | LaravelQueueWorkerArgs`
 - **Default:** `false`
-- **Description:** Run a queue worker: `php artisan queue:work`, or `app queue:work` in a Laravel Rust app. When it exits, the container stops with its exit code and ECS replaces the task. When the container is stopped, the worker finishes the jobs it runs first: a Laravel Rust worker container gets 120 seconds, and its processes are killed 110 seconds after they're told to stop.
+- **Description:** Run a queue worker: `php artisan queue:work`, or `app queue:work` in a Laravel Rust or Go app. When it exits, the container stops with its exit code and ECS replaces the task. When the container is stopped, the worker finishes the jobs it runs first: a Laravel Rust or Go worker container gets 120 seconds, and its processes are killed 110 seconds after they're told to stop.
   - `connection`: the queue connection, such as `sqs`, `redis`, or `database`. The app's default when unset.
   - `queues`: the queues to work, in priority order. The connection's default queue when unset.
-  - `concurrency`: jobs one worker runs at once (Laravel Rust only).
+  - `concurrency`: jobs one worker runs at once (Laravel Rust and Go only).
 
   Connection and queue names may have letters, numbers, `.`, `_`, `:`, and `-`.
 
@@ -746,6 +746,22 @@ config: {
 },
 ```
 
+#### `config.go`
+- **Type:** `LaravelGoArgs`
+- **Description:** How a Laravel Go app (`type: "go"`) is built. See [Laravel Go](go.md#how-the-app-is-built).
+  - `version` (`Input<string>`, default `"1.27"`): the tag of the official `golang` image the app is compiled with. Laravel Go 0.1 needs 1.27 or later. The image's Go builds the app, so it must be at least the version `go.mod` asks for.
+  - `node` (`Input<string>`, default `"24"`): the tag of the official `node` image the frontend is built with.
+  - `assets` (`Input<string | false>`): the command that builds the frontend into `public/build`, or `false` for an app without one. By default, `npm ci && npm run build` when `package.json` has a `build` script, and nothing otherwise. The build gets the app's `VITE_*` variables, which end up in the JavaScript, so they must never hold a secret.
+
+```ts
+config: {
+  go: {
+    version: "1.27",
+    assets: "npm ci && npm run build",
+  },
+},
+```
+
 #### `config.phpExtensions`
 - **Type:** `Input<string[]>`
 - **Default:** `[]`
@@ -780,7 +796,7 @@ config: {
 #### `config.logFormat`
 - **Type:** `'json' | 'text'`
 - **Default:** `'json'`
-- **Description:** How Laravel's `stderr` log channel writes to CloudWatch. SST Laravel sets `LOG_STDERR_FORMATTER` to match, unless the environment sets it. In a Laravel Rust app, it sets `LOG_FORMAT=json` for `json`, unless the environment sets `LOG_FORMAT`; `text` leaves Laravel Rust's text lines.
+- **Description:** How Laravel's `stderr` log channel writes to CloudWatch. SST Laravel sets `LOG_STDERR_FORMATTER` to match, unless the environment sets it. In a Laravel Rust or Go app, it sets `LOG_FORMAT=json` for `json`, unless the environment sets `LOG_FORMAT`; `text` leaves the framework's text lines.
   - `json`: one JSON line per log entry, with Monolog's JSON formatter, so each entry is one CloudWatch event, and Logs Insights can read its fields ([`logs:errors`](cli.md#logserrors)). The formatter leaves the stack trace out.
   - `text`: Laravel's default lines; a stack trace arrives as one CloudWatch event per line.
 

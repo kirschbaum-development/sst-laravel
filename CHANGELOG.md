@@ -5,6 +5,12 @@ All notable changes to this package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- [Laravel Go](https://laravel.com/go) apps (experimental): `type: "go"` builds the app's binary and frontend in the image (`Dockerfile.go`, `go build` cross-compiled for the containers' architecture, cgo off) and runs the binary as `www-data` under s6-overlay, as the web server (`/up` health check), queue worker, scheduler, and your own tasks, with the stop timeouts of Laravel Rust apps. `config.go` sets the Go and Node.js versions and the frontend build. Linked resources set `DATABASE_URL` (without `DB_CONNECTION`, which names one of the app's own connections in Laravel Go), `REDIS_URL`, and the other variables Laravel Go reads; the env file is read the way Laravel Go reads it (godotenv), and the containers get the web URL as `APP_URL` when the environment's is missing or a local address. `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect a Laravel Go app (a `go.mod` that requires `go.laravel.com`), and `doctor` checks the Go version, `go.sum`, and the health route, trusted proxies, and database driver in `bootstrap/app.go`. `logs:errors` and `logs --json` read Laravel Go's JSON logs. `reverb` isn't supported, as Laravel Go's `reverb:start` is for local development. See [Laravel Go](docs/go.md).
+
 ## [0.9.0]
 
 ### Added

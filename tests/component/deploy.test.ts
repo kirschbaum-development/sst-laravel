@@ -68,6 +68,7 @@ interface Recorded {
 const resources = new Map<string, Recorded>();
 let full: any;
 let rustApp: any;
+let goApp: any;
 
 const vpc = {
   id: 'vpc-1',
@@ -135,7 +136,7 @@ beforeAll(async () => {
         : {};
       // A Laravel Rust app's env file: its public variables, and the
       // `APP_URL=http://localhost:8000` of a new app's .env.
-      const rust = args.type === 'pulumi-nodejs:dynamic:Resource' && args.inputs.runtime === 'rust'
+      const rust = args.type === 'pulumi-nodejs:dynamic:Resource' && (args.inputs.runtime === 'rust' || args.inputs.runtime === 'go')
         ? { publicVariables: { VITE_FROM_FILE: 'file', VITE_FROM_VARS: 'file-loses' }, appUrlStatus: 'loopback' }
         : {};
 
@@ -329,6 +330,29 @@ beforeAll(async () => {
     // A Laravel Rust app with a domain, without an env file or links.
     new LaravelService('RustSite', { type: 'rust', vpc, web: { domain: { name: 'rust.example.com', dns: false, cert } } });
 
+    // A Laravel Go app without a domain: a PlanetScale MySQL database, an env
+    // file with the localhost APP_URL of a new app, and a worker that runs
+    // the queue worker and the scheduler.
+    fs.writeFileSync(path.join(ROOT, '.env.go'), 'APP_KEY=base64:test\nAPP_URL=http://localhost:8000\nVITE_FROM_FILE=file\n');
+    goApp = new LaravelService('GoApp', {
+      type: 'go',
+      vpc,
+      link: [
+        new sst.Linkable('GoAppDatabase', {
+          properties: { provider: 'planetscale', host: 'db.example.com', database: 'app', username: 'app', password: 'p@ss#word/1' },
+        }),
+      ],
+      config: {
+        go: { version: '1.27' },
+        environment: { file: '.env.go', vars: { VITE_FROM_VARS: 'vars' } },
+      },
+      web: {},
+      workers: [{ name: 'queue', queue: { concurrency: 8 }, scheduler: true }],
+    });
+
+    // A Laravel Go app with a domain, without an env file or links.
+    new LaravelService('GoSite', { type: 'go', vpc, web: { domain: { name: 'go.example.com', dns: false, cert } } });
+
     // The ECS events of a cluster that LaravelService didn't create.
     new EcsEventRecorder('TasksEvents', { cluster: new sst.aws.Cluster('Tasks', { vpc }) });
 
@@ -398,7 +422,7 @@ function buildArgs(image: string): Record<string, string> {
   return find('docker-build:index:Image', image).inputs.buildArgs as Record<string, string>;
 }
 
-describe.each(['Full', 'Vault', 'Mini', 'Net', 'Custom', 'RustApp', 'RustSite', 'RustLinked'])('%s resources', (scenario) => {
+describe.each(['Full', 'Vault', 'Mini', 'Net', 'Custom', 'RustApp', 'RustSite', 'RustLinked', 'GoApp', 'GoSite'])('%s resources', (scenario) => {
   it('match the snapshot', async () => {
     await expect(snapshot(scenario)).toMatchFileSnapshot(
       path.join(SNAPSHOTS, `${scenario.toLowerCase()}.json`),
@@ -658,6 +682,71 @@ describe('Laravel Rust', () => {
     expect(deployment.services.map((service: any) => service.taskDefinition)).toEqual([
       'arn:aws:mock:us-east-1:123456789012:RustApp-WebTask',
       'arn:aws:mock:us-east-1:123456789012:RustApp-queueTask',
+    ]);
+  });
+});
+
+describe('Laravel Go', () => {
+  it('builds every service from Dockerfile.go, without PHP or Rust build args', () => {
+    for (const [image, containerType] of [['GoApp-WebImageGoApp-Web', 'web'], ['GoApp-queueImageGoApp-queue', 'cli']]) {
+      const inputs = find('docker-build:index:Image', image).inputs as any;
+
+      expect(inputs.dockerfile.location).toMatch(/Dockerfile\.go$/);
+      expect(inputs.target).toBe('deploy');
+      expect(buildArgs(image)).toMatchObject({ GO_VERSION: '1.27', NODE_VERSION: '24', ASSETS_MODE: 'auto', CONTAINER_TYPE: containerType });
+      expect(Object.keys(buildArgs(image)).filter((key) => /PHP|RUST|BINARY/.test(key))).toEqual([]);
+    }
+  });
+
+  it('gives the frontend build the VITE_* variables, with vars over the env file', () => {
+    expect(JSON.parse(buildArgs('GoApp-WebImageGoApp-Web').SST_VITE_ENV)).toEqual({ VITE_FROM_FILE: 'file', VITE_FROM_VARS: 'vars' });
+  });
+
+  it('sets APP_URL to the web URL when the environment has none that works', () => {
+    expect(containerEnvironment('GoApp-WebTask').APP_URL).toBe('http://GoApp-WebLoadBalancer.elb.amazonaws.com');
+    expect(containerEnvironment('GoApp-queueTask').APP_URL).toBe('http://GoApp-WebLoadBalancer.elb.amazonaws.com');
+    expect(containerEnvironment('GoSite-WebTask').APP_URL).toBe('https://go.example.com');
+  });
+
+  it('runs the server, the queue worker, and the scheduler, with the stop timeouts of Laravel Rust', () => {
+    const buildFile = (file: string) => fs.readFileSync(path.join(ROOT, 'pkg/@kirschbaum-development/laravel/GoApp', file), 'utf8');
+
+    expect(buildFile('web/etc/s6-overlay/s6-rc.d/laravel-server/script')).toContain('exec app');
+    expect(buildFile('worker-queue/etc/s6-overlay/s6-rc.d/laravel-queue/script')).toContain('exec app queue:work --concurrency=8');
+    expect(buildFile('worker-queue/etc/s6-overlay/s6-rc.d/laravel-scheduler/script')).toContain('exec app schedule:work');
+    expect(buildFile('deploy/45-sst-laravel-env.sh')).toContain('Laravel Go');
+    expect(containerDefinition('GoApp-WebTask').stopTimeout).toBe(30);
+    expect(containerDefinition('GoApp-queueTask').stopTimeout).toBe(120);
+  });
+
+  it('sets the linked database\'s DATABASE_URL, without DB_CONNECTION, and JSON logs', () => {
+    const envFile = find('pulumi-nodejs:dynamic:Resource', 'GoApp-EnvFile.sst.aws.EnvFile');
+    const normalized = normalize(envFile.inputs.linkedEnvironment) as any;
+    const linked = normalized.secret ?? normalized;
+
+    expect(envFile.inputs).toMatchObject({ runtime: 'go', logFormat: 'json', autoInject: true });
+    expect(linked).not.toHaveProperty('DB_CONNECTION');
+    expect(linked.DATABASE_URL).toBe('mysql://app:p%40ss%23word%2F1@db.example.com:3306/app?tls=true');
+    expect(containerEnvironment('GoSite-WebTask')).toMatchObject({ LOG_FORMAT: 'json' });
+  });
+
+  it('checks the health of the web service at /up', () => {
+    const groups = [...resources.values()].filter((resource) => resource.type === 'aws:lb/targetGroup:TargetGroup');
+    expect(groups.find((group) => group.name.startsWith('GoSite-Web'))!.inputs.healthCheck).toMatchObject({ path: '/up' });
+  });
+
+  it('passes the SST-selected provider Check RPC with the Laravel Go image inputs', async () => {
+    for (const name of ['GoApp-WebImageGoApp-Web', 'GoApp-queueImageGoApp-queue']) {
+      const { context, dockerfile, buildArgs, target, platforms } = find('docker-build:index:Image', name).inputs;
+      expect(await checkImageInputs({ context, dockerfile, buildArgs, target, platforms, push: false })).toEqual([]);
+    }
+  });
+
+  it('lists the Laravel Go services for deploy verification', async () => {
+    const deployment = await new Promise<any>((resolve) => pulumi.output(goApp.deployment).apply(resolve));
+    expect(deployment.services.map((service: any) => service.taskDefinition)).toEqual([
+      'arn:aws:mock:us-east-1:123456789012:GoApp-WebTask',
+      'arn:aws:mock:us-east-1:123456789012:GoApp-queueTask',
     ]);
   });
 });

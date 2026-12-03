@@ -157,6 +157,51 @@ const app = new LaravelService("MyApp", {
   set `config.rust.assets`.
 - `queue: true` also works for PHP apps (`php artisan queue:work`).
 
+## Laravel Go apps (`type: "go"`, experimental)
+
+A folder whose `go.mod` requires `go.laravel.com` (no `artisan`) is a Laravel
+Go app; `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect it
+(`--runtime go` from another folder). Guide: `go.md`.
+Experimental: tell the user, and deploy a `dev` stage first.
+
+```ts
+const app = new LaravelService("MyApp", {
+  type: "go",                           // plain string; builds the binary + frontend in the image
+  vpc,
+  link: [database],                     // sets DATABASE_URL only (REDIS_URL, SQS_QUEUE, ...); no DB_CONNECTION
+  config: {
+    environment: { file: `.env.${$app.stage}` },
+    deployment: { script: "infra/deploy.sh" },   // `app migrate --force` when CONTAINER_TYPE=web; migrate locks, safe to scale
+    // go: { version: "1.27", node: "24", assets: false },
+  },
+  web: { scheduler: true },             // app schedule:work; server is the laravel-server process
+  workers: [{ name: "queue", queue: true }],   // app queue:work; { connection, queues, concurrency }
+});
+```
+
+- Same as Laravel Rust: the image builds the binary (`go build`, CGO off,
+  cross-compiled) and the frontend; PHP options fail the deploy; `/up` health
+  check; localhost `APP_URL` replaced with the web URL; `LOG_FORMAT=json`
+  unless set; `SERVER_HOST`/`SERVER_PORT` are the image's; stop timeouts.
+- No `reverb` (Laravel Go's `reverb:start` is for local development). No
+  `config.rust`; `config.go` has no `binary` (main is the module root).
+- `go.mod`'s Go must be <= `config.go.version` (default 1.27); `go.sum`
+  committed. No `DB_CONNECTION` in the env file (it names an app-defined
+  connection; `pgsql` stops the app). Add `/app` to `.dockerignore` only when
+  it's the local binary, not a package folder.
+- Env file read as Laravel Go reads it (godotenv: last value wins, `${VAR}`
+  from earlier lines of the file only, single quotes literal). Put values with
+  `$` in single quotes.
+- `bootstrap/app.go`: `m.Proxies = []string{"10.0.0.0/8"}` in `Middleware`,
+  `Health: "/up"` in `Routes`, and the linked database's driver in `Drivers`
+  (`postgres.Driver` by default; MySQL needs `mysql.Driver` + `go mod tidy`).
+- Redis: `cluster: false` keeps the queue (db 0) and cache (db 1) apart; in
+  cluster mode REDIS_URL names /0 and they share it (deploy warns).
+- SQS: `QUEUE_CONNECTION=sqs`, long polling (`receiveWaitTimeSeconds: 20`).
+  AWS uses the task role; linking a queue, email, or bucket sets
+  `AWS_DEFAULT_REGION` to the deploy region.
+- Scheduler on several containers: `OnOneRunner` + a shared `CACHE_STORE`.
+
 ## Load balancer (web and reverb)
 
 Secure by default, nothing to configure: TLS 1.2+ on the https listener, only
@@ -201,6 +246,11 @@ itself (listeners, ports), use `advanced.loadBalancer`. Guide: `load-balancer.md
   captured into the file, never printed;
   `trust_proxies` in `src/app.rs`; no `vendor/` or `public/build` (the image
   builds them); `.dockerignore` leaves out `target`.
+- Laravel Go instead: `APP_KEY` from `go run . key:generate --show` captured
+  into the file, never printed; `m.Proxies` and the database driver in
+  `bootstrap/app.go`; no `vendor/` or `public/build`. Without a database:
+  `SESSION_DRIVER=cookie`, `CACHE_STORE=memory`, `QUEUE_CONNECTION=sync`, and
+  no `DATABASE_URL`.
 
 ## If /up is not healthy
 

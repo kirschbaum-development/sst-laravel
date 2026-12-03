@@ -12,9 +12,11 @@ These rules hold from the first step to the last:
 
 ## 1. Find the Laravel app
 
-Work from the Laravel root: the folder with `artisan` and a `composer.json` that requires `laravel/framework`, or, for a [Laravel Rust](https://laravel.com/rust) app, the folder with a `Cargo.toml` that depends on `laravel-rust` (and no `artisan`). If you can't find either, stop and ask the user where the app is.
+Work from the Laravel root: the folder with `artisan` and a `composer.json` that requires `laravel/framework`, or, for a [Laravel Rust](https://laravel.com/rust) app, the folder with a `Cargo.toml` that depends on `laravel-rust` (and no `artisan`), or, for a [Laravel Go](https://laravel.com/go) app, the folder with a `go.mod` that requires `go.laravel.com` (and no `artisan`). If you can't find any of them, stop and ask the user where the app is.
 
 Deploy a Laravel Rust app with `type: "rust"`. `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect it. Laravel Rust support is experimental: tell the user so before the plan. The guide in step 4 has a section on Laravel Rust apps, with what changes from a PHP app; follow it, and [Laravel Rust](rust.md).
+
+Deploy a Laravel Go app with `type: "go"`, which the same commands detect. Laravel Go support is experimental too: tell the user so before the plan. The guide in step 4 has a section on Laravel Go apps; follow it, and [Laravel Go](go.md).
 
 ## 2. Install the package
 

@@ -10,7 +10,7 @@ describe('resolveRuntime', () => {
   });
 
   it('rejects anything else, an Output included', () => {
-    expect(() => resolveRuntime('go')).toThrow('type must be "php" or "rust" as a plain string, not "go".');
+    expect(() => resolveRuntime('node')).toThrow('type must be "php", "rust", or "go" as a plain string, not "node".');
     expect(() => resolveRuntime(output('rust'))).toThrow(/an Output/);
   });
 });

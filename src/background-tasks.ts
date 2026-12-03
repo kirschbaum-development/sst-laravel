@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isBinaryRuntime, Runtime } from './runtime';
 
 /**
  * A single supervised background process, matching the shape of the `tasks`
@@ -40,7 +41,7 @@ export interface QueueWorkerOptions {
   connection?: string;
   /** The queues to work, in priority order. The connection's default queue when unset. */
   queues?: string[];
-  /** Jobs to run at once (Laravel Rust only). */
+  /** Jobs to run at once (Laravel Rust and Go only). */
   concurrency?: number;
 }
 
@@ -49,12 +50,15 @@ const QUEUE_NAME = /^[A-Za-z0-9_.:-]+$/;
 
 /**
  * The command of the queue worker of a `queue` option: `true`, or the
- * connection, queues, and concurrency. Laravel Rust's worker finishes the
- * jobs it runs when it's told to stop; `exec` makes it the process s6 stops.
+ * connection, queues, and concurrency. Laravel Rust's and Go's workers
+ * finish the jobs they run when told to stop; `exec` makes the worker the
+ * process s6 stops.
  */
-export function buildQueueCommand(runtime: 'php' | 'rust', label: string, queue: unknown): string {
+export function buildQueueCommand(runtime: Runtime, label: string, queue: unknown): string {
+  const worker = isBinaryRuntime(runtime) ? 'exec app queue:work' : 'exec php artisan queue:work';
+
   if (queue === true) {
-    return runtime === 'rust' ? 'exec app queue:work' : 'exec php artisan queue:work';
+    return worker;
   }
 
   if (!queue || typeof queue !== 'object' || Array.isArray(queue)) {
@@ -77,8 +81,8 @@ export function buildQueueCommand(runtime: 'php' | 'rust', label: string, queue:
   }
 
   if (concurrency !== undefined) {
-    if (runtime !== 'rust') {
-      throw new Error(`${label}.queue.concurrency only applies to Laravel Rust apps (type: "rust"). Run more workers instead.`);
+    if (!isBinaryRuntime(runtime)) {
+      throw new Error(`${label}.queue.concurrency only applies to Laravel Rust and Laravel Go apps (type: "rust" or "go"). Run more workers instead.`);
     }
 
     if (typeof concurrency !== 'number' || !Number.isInteger(concurrency) || concurrency < 1) {
@@ -87,7 +91,7 @@ export function buildQueueCommand(runtime: 'php' | 'rust', label: string, queue:
   }
 
   return [
-    runtime === 'rust' ? 'exec app queue:work' : 'exec php artisan queue:work',
+    worker,
     ...(connection ? [connection] : []),
     ...(queues ? [`--queue=${(queues as string[]).join(',')}`] : []),
     ...(concurrency !== undefined ? [`--concurrency=${concurrency}`] : []),
@@ -97,13 +101,14 @@ export function buildQueueCommand(runtime: 'php' | 'rust', label: string, queue:
 /**
  * The s6 services a task can depend on besides the other tasks of its
  * container: s6-overlay's `base` bundle, and nginx and php-fpm on web. In
- * the Laravel Rust images the server is a task of the web container
+ * the Laravel Rust and Go images the server is a task of the web container
  * (`laravel-server`), so the other tasks can depend on it as on any task.
  */
 export const BUILT_IN_S6_SERVICES = {
   web: ['base', 'nginx', 'php-fpm'],
   worker: ['base'],
   rust: ['base'],
+  go: ['base'],
 };
 
 /**
@@ -196,10 +201,11 @@ export const SCHEDULER_COMMAND = [
 ].join('\n');
 
 /**
- * Laravel Rust's scheduler. `schedule:work` starts `schedule:run` at the
- * start of every minute as a process of its own, which writes to the
- * container's output, and waits for the runs in progress when it's told to
- * stop.
+ * Laravel Rust's and Go's scheduler. `schedule:work` runs the due tasks at
+ * the start of every minute, and when it's told to stop, starts no more and
+ * waits for the runs in progress. Laravel Rust's runs each minute as a
+ * process of its own; Laravel Go's runs them in the same process, which
+ * writes each task's output to the container's.
  */
 export const RUST_SCHEDULER_COMMAND = 'exec app schedule:work';
 
@@ -211,7 +217,7 @@ export const RUST_SCHEDULER_COMMAND = 'exec app schedule:work';
  */
 export function buildBackgroundTasks(
   config: BackgroundTasksConfig,
-  options: { stopContainerOnExit?: boolean; runtime?: 'php' | 'rust'; label?: string } = {},
+  options: { stopContainerOnExit?: boolean; runtime?: Runtime; label?: string } = {},
 ): Record<string, BackgroundTask> {
   const runtime = options.runtime ?? 'php';
   const tasks: Record<string, BackgroundTask> = {
@@ -224,7 +230,7 @@ export function buildBackgroundTasks(
   }
 
   if (config.scheduler) {
-    tasks['laravel-scheduler'] = { command: runtime === 'rust' ? RUST_SCHEDULER_COMMAND : SCHEDULER_COMMAND, ...stop };
+    tasks['laravel-scheduler'] = { command: isBinaryRuntime(runtime) ? RUST_SCHEDULER_COMMAND : SCHEDULER_COMMAND, ...stop };
   }
 
   if (config.queue !== undefined && config.queue !== false) {

@@ -38,15 +38,15 @@ export interface EnvironmentFileOptions {
   storage?: EnvStorage;
   /** The containers' own variables, which `${VAR}` in the env file can read. */
   runtimeEnvironment?: Input<Record<string, Input<string>>>;
-  /** `rust` for a Laravel Rust app (see `EnvFileInputs.runtime`). */
-  runtime?: 'rust';
-  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust). */
+  /** `rust` for a Laravel Rust app, `go` for a Laravel Go app (see `EnvFileInputs.runtime`). */
+  runtime?: 'rust' | 'go';
+  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust and Go). */
   logFormat?: string;
-  /** The region the app is deployed to (Laravel Rust's AWS_DEFAULT_REGION). */
+  /** The region the app is deployed to (Laravel Rust's and Go's AWS_DEFAULT_REGION). */
   region?: Input<string>;
   /**
    * Create the resource without `file` or `secrets`, for the variables the
-   * package adds alone (a Laravel Rust app with linked resources).
+   * package adds alone (a Laravel Rust or Go app with linked resources).
    */
   withoutSource?: boolean;
 }
@@ -186,11 +186,11 @@ export function envFileObjectKey(inputs: EnvFileInputs): Output<string> {
  * Variables the images set are left out of what ECS sets: Laravel never let
  * the `.env` override them, so they had no effect there either.
  */
-function warnAboutImageVariables(names: string[], messages: string[], runtime?: 'rust') {
+function warnAboutImageVariables(names: string[], messages: string[], runtime?: 'rust' | 'go') {
   const ignored = names.filter((name) => isImageVariable(name, runtime ?? 'php'));
 
   if (ignored.length > 0) {
-    const message = runtime === 'rust'
+    const message = runtime === 'rust' || runtime === 'go'
       ? `The environment sets ${ignored.join(', ')}, which the container image sets: where the server listens and where the app is. They are left out.`
       : `The environment sets ${ignored.join(', ')}, which the container image sets. They are left out, as Laravel ignored them in the .env. Set them in config.environment.vars to change them.`;
     console.warn(`[sst-laravel] ${message}`);

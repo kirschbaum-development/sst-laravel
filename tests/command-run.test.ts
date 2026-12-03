@@ -21,4 +21,8 @@ describe('buildCommandToRun for Laravel Rust', () => {
     expect(buildCommandToRun(['queue:retry', 'all'], false, 'rust')).toBe('app queue:retry all');
     expect(buildCommandToRun(['ls', '-la'], true, 'rust')).toBe('ls -la');
   });
+
+  it("runs a Laravel Go app's binary the same way", () => {
+    expect(buildCommandToRun(['migrate', '--force'], false, 'go')).toBe('app migrate --force');
+  });
 });

@@ -7,6 +7,7 @@ import { findSstConfig, extractSstProjectName, extractVaultPathOptions, resolveV
 import { pushSecrets, getSecretInfo, needsChunking, listAvailableStages } from '../../src/secrets-manager.js';
 import { parseEnvFile } from '../../src/dotenv.js';
 import { loadDotenvyFile } from '../../src/dotenvy.js';
+import { parseGodotenvFile } from '../../src/godotenv.js';
 import { resolveRuntimeOption } from '../utils/project.js';
 
 export const envPushCommand = new Command('env:push')
@@ -15,7 +16,7 @@ export const envPushCommand = new Command('env:push')
   .option('-p, --path <path>', 'Secrets Manager path (default: the RemoteEnvVault path in sst.config.ts, or /{app}/{stage}/env)')
   .option('-i, --input <file>', 'Input file path (default: .env)')
   .option('-f, --force', 'Push without confirmation')
-  .option('--runtime <runtime>', 'php or rust: how to read the input file (default: detected from the current folder)')
+  .option('--runtime <runtime>', 'php, rust, or go: how to read the input file (default: detected from the current folder)')
   .action(async (options: { stage?: string; path?: string; input?: string; force?: boolean; runtime?: string }) => {
     try {
       const configPath = findSstConfig();
@@ -136,18 +137,18 @@ export const envPushCommand = new Command('env:push')
 
 /**
  * The variables of the input file, as the app reads them. A RemoteEnvVault
- * holds the values themselves, so a Laravel Rust app's file is read the way
- * Laravel Rust reads it (dotenvy), with references to other variables of
- * the file filled in, never from this machine's environment. `resolved`
- * lists the variables whose value came from a reference.
+ * holds the values themselves, so a Laravel Rust or Go app's file is read
+ * the way the app reads it (dotenvy, godotenv), with references to other
+ * variables of the file filled in, never from this machine's environment.
+ * `resolved` lists the variables whose value came from a reference.
  */
-export function readVariables(content: string, runtime: 'php' | 'rust'): { vars: Record<string, string>; resolved: string[] } {
+export function readVariables(content: string, runtime: 'php' | 'rust' | 'go'): { vars: Record<string, string>; resolved: string[] } {
   if (runtime === 'php') {
     return { vars: parseEnvFile(content), resolved: [] };
   }
 
   const written = parseEnvFile(content);
-  const vars = loadDotenvyFile(content, {});
+  const vars = runtime === 'go' ? { ...parseGodotenvFile(content) } : loadDotenvyFile(content, {});
 
   return {
     vars,

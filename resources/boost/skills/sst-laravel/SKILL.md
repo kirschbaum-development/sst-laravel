@@ -43,7 +43,7 @@ Find the Laravel root. Inspect `composer.json`, `package.json`, `.env.example`, 
 - a custom domain and DNS provider;
 - how environment variables are managed today: stage env files, `RemoteEnvVault` or `sst.Secret` in an SST config, a secrets tool (1Password `op://` references, `doppler.yaml`, `.infisical.json`), CI workflows in `.github/workflows`.
 
-A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a Laravel Rust app: follow [Laravel Rust apps](#laravel-rust-apps-experimental) as well.
+A folder with a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`, is a Laravel Rust app: follow [Laravel Rust apps](#laravel-rust-apps-experimental) as well. A folder with a `go.mod` that requires `go.laravel.com`, and no `artisan`, is a Laravel Go app: follow [Laravel Go apps](#laravel-go-apps-experimental) as well.
 
 Install the package if `package.json` does not list it yet. `sst.config.ts` imports it, and `npx sst-laravel` only runs this CLI once it is installed — before that, `npx` looks for a different, unscoped package:
 
@@ -51,7 +51,7 @@ Install the package if `package.json` does not list it yet. `sst.config.ts` impo
 npm install @kirschbaum-development/sst-laravel --save
 ```
 
-For a PHP app, the image copies the project folder as it is, so the dependencies and the built assets must be there before a deploy (a Laravel Rust app skips this):
+For a PHP app, the image copies the project folder as it is, so the dependencies and the built assets must be there before a deploy (a Laravel Rust or Go app skips this):
 
 ```bash
 composer install
@@ -113,6 +113,21 @@ What changes in the steps of this guide:
 - **The skill.** Laravel Boost is a PHP package, so `npx sst-laravel skill:install` puts the skill in `.agents/skills/` and the agent folders.
 - **When verification fails**, also check for a `400 Bad Request` on every page but `/up` (the request's host isn't the one in `APP_URL`), a linked resource whose Cargo feature is missing (read the web logs), and the deploy's warning about a Redis in cluster mode.
 
+### Laravel Go apps (experimental)
+
+A folder with a `go.mod` that requires `go.laravel.com`, and no `artisan`, is a [Laravel Go](https://laravel.com/go) app. Work from that folder. SST Laravel deploys it with `type: "go"`, and `init`, `doctor`, `command:run`, `env:push`, and `env:pull` detect it. Read `docs/go.md` before the plan. This support is experimental, and Laravel Go itself is in beta (0.x): say so in the plan, and recommend a `dev` stage.
+
+It deploys like a Laravel Rust app (above), with these differences:
+
+- **Inspect** `go.mod` (the Go version), `.env.example`, `bootstrap/app.go` (the `Drivers`, the `Middleware`, and the `Health` route), `routes/`, `jobs/`, and `commands/schedule.go`, instead of `composer.json`, `bootstrap/app.php`, and `routes/`.
+- **Build.** Skip `composer install` and `npm run build`: the image compiles the binary (`go build`, cross-compiled, cgo off) and builds the frontend from the source. A first build takes a minute or so. The image builds with Go 1.27; when `go.mod` needs a newer one, set `config.go.version`. `go.sum` must be committed.
+- **Plan.** No Reverb: Laravel Go's `reverb:start` is for local development, so broadcasting needs a hosted Pusher-compatible service. With the scheduler on more than one container, the tasks that must run once need `OnOneRunner` and a shared `CACHE_STORE`.
+- **Linked resources** set `DATABASE_URL` (no `DB_CONNECTION`: in Laravel Go it names one of the app's own connections), `REDIS_URL`, `SQS_QUEUE`, and the others in `docs/go.md#linked-resources`. Laravel Go compiles only the database drivers `bootstrap/app.go` lists in `Drivers`, and a new app lists `postgres.Driver`: for a MySQL database, replacing it with `mysql.Driver` (import `go.laravel.com/db/mysql`, then `go mod tidy`) is part of the plan. Redis, SQS, SES, and S3 need no code. Create a Redis with `cluster: false`, so the queue and the cache keep their own databases, and an SQS queue with long polling (`transform: { queue: { receiveWaitTimeSeconds: 20 } }`); jobs in SQS also need `QUEUE_CONNECTION=sqs`.
+- **Environment.** Fill an empty `APP_KEY=` with a key from `go run . key:generate --show`, without printing it, the way the Laravel Rust section does with `cargo run -q -- key:generate --show` (swap that command in). Don't use `laravel key:generate`: the `laravel` on the PATH may be Laravel's PHP installer. Laravel Go reads `.env` with godotenv: the last value of a variable wins, and `${NAME}` reads only the lines above it, so keep `APP_NAME` above `MAIL_FROM_NAME="${APP_NAME}"`, and put values with a `$`, such as passwords, in single quotes. With a linked database, leave out `DATABASE_URL`, which it sets; without one, also leave it out and set `SESSION_DRIVER=cookie`, `CACHE_STORE=memory`, and `QUEUE_CONNECTION=sync`. Keep `LOG_CHANNEL=stderr`.
+- **Trusted proxies** go in `bootstrap/app.go`: `m.Proxies = []string{"10.0.0.0/8"}` in the `Middleware` function. The load balancer checks `/up`, which needs `Health: "/up"` in `Routes`, as a new app has.
+- **Migrations.** `init` writes `infra/deploy.sh`, which runs `app migrate --force` when a web container starts. Laravel Go's `migrate` holds a database lock, so this is safe when the web service scales out.
+- **When verification fails**, also check for a `400 Bad Request` on every page but `/up`, a database driver missing from `Drivers` (the app stops when it starts, with an error that names the driver), and the deploy's warning about a Redis in cluster mode.
+
 ## 2. Agree on a plan with the user
 
 Before you write any configuration, send the user one message with the plan. Use plain words, and explain each AWS piece in one short line. Cover:
@@ -129,7 +144,7 @@ Before you write any configuration, send the user one message with the plan. Use
 
    | Piece | What it does | About |
    | --- | --- | --- |
-   | Web container (`small`: 0.5 vCPU, 1 GB) | Runs the app: PHP, nginx, and the code (for Laravel Rust, the app's binary) | $18 |
+   | Web container (`small`: 0.5 vCPU, 1 GB) | Runs the app: PHP, nginx, and the code (for Laravel Rust or Go, the app's binary) | $18 |
    | Public IP for the container | Lets the container reach the internet without a NAT gateway | $3.65 |
    | Load balancer | The front door: receives web traffic and passes it to the container | $16, plus $7.30 for its 2 public IPs |
    | Network (VPC) | The private network everything runs in | $0.50 |
@@ -190,7 +205,7 @@ npx sst-laravel init
 
 If `init` asks to install this skill and the skill is already active, decline the duplicate installation.
 
-For a PHP app, `init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. For a Laravel Rust app it writes more; see [Laravel Rust apps](#laravel-rust-apps-experimental). It names the app after the composer project (or a Laravel Rust app's `Cargo.toml` package) or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
+For a PHP app, `init` generates a minimal config: one `LaravelService`, web only, no domain, no database, health check at `/up`, and the environment from `.env.<stage>`. For a Laravel Rust or Go app it writes more; see [Laravel Rust apps](#laravel-rust-apps-experimental) and [Laravel Go apps](#laravel-go-apps-experimental). It names the app after the composer project (or a Laravel Rust app's `Cargo.toml` package) or the folder, and warns when the name is generic; SST keys its state by app name and stage, so the name must be unique in the AWS account. Start from the generated config and add only what the user agreed to in the plan.
 
 ### Set up the environment
 
@@ -258,7 +273,7 @@ Add or import only the resources in the agreed plan. Use `docs/llms.txt` and `do
 - Use the first-class `reverb` option for Laravel Reverb.
 - Add a domain after you know the DNS provider, certificate plan, and stage hostname.
 - Leave the load balancer as it is. It is secure by default (TLS 1.2+, only the listener ports open). Add `loadBalancer.ingressCidrs` or `loadBalancer.accessLogs` only when the user asks, and confirm the IP ranges first, because every other address is blocked.
-- Configure trusted proxies with the API supported by the installed Laravel version (for Laravel Rust, in `src/app.rs`).
+- Configure trusted proxies with the API supported by the installed Laravel version (for Laravel Rust, in `src/app.rs`; for Laravel Go, in `bootstrap/app.go`).
 
 Keep production protection and retention settings. If the app turns out to need a resource that is not in the plan, explain it and its cost, and get a yes before you add it.
 
@@ -304,7 +319,7 @@ If verification fails, the usual causes in order are:
 4. wrong health path (Laravel ships `/up` on recent versions — confirm the route exists);
 5. AWS keys committed in the env file (remove them and rely on the container role instead).
 
-Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down; for Laravel Rust's JSON logs, `--filter '{ $.level = "error" }'`). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
+Read recent errors with `npx sst-laravel logs web --stage <stage> --no-follow` (add `--since 30m` to go further back, or `--filter "?ERROR ?Exception"` to narrow it down; for Laravel Rust's and Go's JSON logs, `--filter '{ $.level = "error" }'`). It reads the log groups, so it works even when no task is running. `npx sst-laravel status --stage <stage> --since 1h` lists the tasks that stopped and why, with their exit codes, and `npx sst-laravel logs:errors --stage <stage> --since 1h` groups the errors. Make one focused fix, redeploy, and verify again.
 
 Do not ask the user to diagnose an error that you can inspect with the available CLI tools. Stop only when the same blocker needs credentials, a business choice, or permission for a destructive action.
 

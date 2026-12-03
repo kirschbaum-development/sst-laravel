@@ -1,6 +1,7 @@
 import type { Input } from '@pulumi/pulumi';
 import type { LaravelLink } from '../laravel-sst';
 import { applyLinkedResourcesEnv, EnvCallback, extractSecrets } from './laravel-env';
+import { applyGoLinkedResourcesEnv } from './go-env';
 import { applyRustLinkedResourcesEnv } from './rust-env';
 
 interface LinkObject {
@@ -21,14 +22,14 @@ export function linkResources(links: LaravelLink[] = []): any[] {
 
 /**
  * The variables the linked resources add to the env file: the defaults for
- * each resource type (Laravel's, or Laravel Rust's), then what `envFrom`
+ * each resource type (Laravel's, Laravel Rust's, or Laravel Go's), then what `envFrom`
  * returns, then the given variables. `sst.Secret` links come back
  * separately, by name.
  */
 export function buildLinkedEnvironment(
   links: LaravelLink[] = [],
   variables: Record<string, Input<string | undefined>> = {},
-  runtime: 'php' | 'rust' = 'php',
+  runtime: 'php' | 'rust' | 'go' = 'php',
   region?: Input<string>,
 ) {
   const customEnvironment: Record<string, unknown> = {};
@@ -53,7 +54,11 @@ export function buildLinkedEnvironment(
 
   return {
     linkedEnvironment: {
-      ...(runtime === 'rust' ? applyRustLinkedResourcesEnv(resources, undefined, region) : applyLinkedResourcesEnv(resources)),
+      ...(runtime === 'rust'
+        ? applyRustLinkedResourcesEnv(resources, undefined, region)
+        : runtime === 'go'
+          ? applyGoLinkedResourcesEnv(resources, undefined, region)
+          : applyLinkedResourcesEnv(resources)),
       ...customEnvironment,
       ...variables,
     } as Record<string, Input<string | undefined>>,
