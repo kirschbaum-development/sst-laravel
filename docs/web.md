@@ -1,10 +1,10 @@
 # Web
 
-The `web` service receives your application's HTTP requests. It runs nginx and PHP-FPM behind a load balancer.
+The `web` service receives your application's HTTP requests. For PHP apps it runs nginx and PHP-FPM behind a load balancer; for [Laravel Rust](rust.md) and [Laravel Go](go.md) apps it runs your compiled binary (`app`) on port 8080.
 
 Below is an example of setting up your application to receive HTTP requests on the `laravel-sst-demo.example.com` domain (with SSL), with auto-scaling up to 3 containers.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     cpu: 1024,
@@ -31,7 +31,7 @@ Without a `domain`, you can use the load balancer address for testing (http only
 2. Read the validation record with `aws acm describe-certificate --certificate-arn <arn> --region us-east-1 --query 'Certificate.DomainValidationOptions[0].ResourceRecord'` (if it's empty, run it again a few seconds later), add it at your DNS provider as a CNAME (on Cloudflare, DNS only), and wait for the certificate to be issued: `aws acm wait certificate-validated --certificate-arn <arn> --region us-east-1`.
 3. Pass the certificate with `dns: false`:
 
-   ```js
+   ```ts
    web: {
      domain: {
        name: 'app.example.com',
@@ -49,7 +49,7 @@ Without a `domain`, you can use the load balancer address for testing (http only
 
 Instead of raw `cpu`/`memory` numbers, you can pick a size: `small` (0.5 vCPU / 1 GB), `medium` (1 vCPU / 2 GB), or `large` (2 vCPU / 4 GB). Setting `cpu` or `memory` directly wins over `size`.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     size: 'small',
@@ -67,7 +67,7 @@ Need something SST-specific (architecture, logging, custom listeners on the load
 
 Laravel ships a built-in `/up` health endpoint. Point the load balancer at it via `web.healthCheck`, which targets the default forward port for you:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: { name: 'app.example.com' },
@@ -78,11 +78,13 @@ const app = new LaravelService('MyLaravelApp', {
 
 All the [health check options of SST](https://sst.dev/docs/component/aws/service/#loadbalancer-health) are supported (`interval`, `timeout`, `healthyThreshold`, `unhealthyThreshold`, `successCodes`). If you set `web.advanced.loadBalancer`, `healthCheck` is ignored. Configure its `health` directly there.
 
+For [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, the load balancer checks `/up` automatically even when `web.healthCheck` is omitted; set `web.healthCheck.path` to use another path.
+
 ## HTTP to HTTPS redirect
 
 When you configure a `domain` (which provisions an SSL certificate and an HTTPS listener), HTTP (port 80) traffic is redirected to HTTPS (port 443) by default. To keep forwarding HTTP traffic straight to your application instead, set `httpsRedirect: false`:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: { name: 'app.example.com' },
@@ -95,11 +97,13 @@ This has no effect when no `domain` is set, or when you set `web.advanced.loadBa
 
 ## Access logs
 
+> **PHP apps only.** Setting `web.accessLogs` fails on [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, which serve HTTP directly without nginx. Use [`web.loadBalancer.accessLogs`](load-balancer.md#access-logs-in-s3) for request logs there.
+
 The web container runs nginx (`serversideup/php:*-fpm-nginx`), which logs every request, including the load balancer health-check pings, to stdout, where it ends up in CloudWatch. These access logs are on by default, unless you enable [`web.loadBalancer.accessLogs`](load-balancer.md#access-logs-in-s3). With load balancer logs going to S3, nginx access logs default to off to avoid mixing duplicate request logs with application logs in CloudWatch. A load balancer access-log config with `enabled: false` leaves nginx logging on by default.
 
 Set `accessLogs` explicitly to override that default. To silence nginx access logs regardless of the load balancer setting:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     accessLogs: false,
@@ -111,7 +115,7 @@ This points the serversideup `NGINX_ACCESS_LOG` variable at `/dev/null`. Error l
 
 To keep nginx access logs in CloudWatch as well as load balancer logs in S3:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     accessLogs: true,

@@ -6,7 +6,7 @@ SST Laravel runs your Laravel app in containers on AWS, in your own AWS account.
 
 [SST](https://sst.dev) is an open-source framework for running apps in your own cloud account. You describe the infrastructure in TypeScript, in `sst.config.ts`, and SST creates, updates, and removes it for you. This is called infrastructure as code.
 
-SST Laravel adds a `LaravelService` component to SST. It packages your app into a container (PHP, nginx, and your code) and runs it on AWS Fargate behind a load balancer.
+SST Laravel adds a `LaravelService` component to SST. It packages your app into a container (PHP, nginx, and your code — or your compiled binary for [Laravel Rust](rust.md) and [Laravel Go](go.md)) and runs it on AWS Fargate behind a load balancer.
 
 ## What you get
 
@@ -18,7 +18,7 @@ SST Laravel adds a `LaravelService` component to SST. It packages your app into 
 
 ## Connect any AWS resource
 
-A database, Redis, a file bucket, a queue, or email takes a few lines in `sst.config.ts`. Link it to the app, and SST Laravel fills in the Laravel variables (`DB_*`, `REDIS_*`, `AWS_*`) and gives the containers permission to use it. See [Linking Resources](linking-resources.md).
+A database, Redis, a file bucket, a queue, or email takes a few lines in `sst.config.ts`. Link it to the app, and SST Laravel fills in the framework's connection variables (`DB_*`, `REDIS_*`, `AWS_*`, or `DATABASE_URL` and `REDIS_URL` for Laravel Rust and Go) and gives the containers permission to use it. See [Linking Resources](linking-resources.md).
 
 SST has ready-made [components](https://sst.dev/docs/) for common AWS services, and it works with more than 150 Pulumi and Terraform providers, such as Cloudflare and PlanetScale. When you need something the package doesn't cover, add any AWS resource yourself, or change the ones it creates with the `advanced` options. See the [API Reference](api.md).
 

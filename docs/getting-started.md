@@ -1,6 +1,8 @@
 # Getting Started
 
-This guide takes a Laravel application to a running `dev` stage on AWS. To let a coding agent do it for you, see [Onboard your agent](overview.md#onboard-your-agent).
+This guide takes a PHP Laravel application to a running `dev` stage on AWS. To let a coding agent do it for you, see [Onboard your agent](overview.md#onboard-your-agent).
+
+> **Deploying Laravel Rust or Laravel Go?** Use the [Laravel Rust](rust.md#quick-start) or [Laravel Go](go.md#quick-start) guide instead — those images build the binary and frontend from source and have their own app setup steps.
 
 ## Requirements
 

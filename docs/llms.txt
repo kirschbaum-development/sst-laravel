@@ -136,7 +136,8 @@ const app = new LaravelService("MyApp", {
 - No `composer install`/`npm run build` first: the image builds both. First
   build ~5 min; `.dockerignore` must leave out `target`.
 - PHP options (`php`, `opcache`, `phpExtensions`, `horizon`, `web.accessLogs`,
-  `environment.inImage`) fail the deploy.
+  `environment.inImage`) fail the deploy; `environment.file` and `autoInject`
+  must be plain values, not Outputs.
 - Health check is `/up`, which the app registers (`.health("/up")` in
   `src/app.rs`, as new apps do). Other routes answer 400 to hosts other than
   APP_URL's. A missing or localhost `APP_URL` (a new app's `.env` has
@@ -145,6 +146,7 @@ const app = new LaravelService("MyApp", {
   expands). `LOG_FORMAT=json` unless set. `SERVER_HOST`/`SERVER_PORT` are the
   image's. `VITE_*` values go to the frontend build: never secrets.
 - `src/app.rs` needs `middleware.trust_proxies(["10.0.0.0/8"])`.
+- Scheduler on several containers: `on_one_runner()` + a shared `CACHE_STORE`.
 - Redis for Laravel Rust: `new sst.aws.Redis("MyRedis", { vpc, cluster: false })`;
   with `CACHE_STORE=redis`, cluster mode (SST's default) makes the worker's
   restart/pause check fail with CrossSlot on every poll.

@@ -640,7 +640,7 @@ export const doctorCommand = new Command('doctor')
             detail: rust
               ? `empty — run \`cargo run -- key:generate --show\` and set APP_KEY in ${driverSource}`
               : go
-                ? `empty — run \`go run . key:generate --show\` (or \`laravel key:generate --show\`) and set APP_KEY in ${driverSource}`
+                ? `empty — run \`go run . key:generate --show\` and set APP_KEY in ${driverSource}`
                 : `empty — run \`php artisan key:generate --env=${stage}\``,
           });
         }

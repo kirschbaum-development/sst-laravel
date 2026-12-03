@@ -45,7 +45,7 @@ Commands that work with a deployed stage (`status`, `ssh`, `command:run`, `logs`
 
 ## `init`
 
-Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. In a [Laravel Rust](rust.md) or [Laravel Go](go.md) app, it writes `type: "rust"` or `type: "go"` with a Postgres database, a queue worker, and an `infra/deploy.sh` that runs the migrations when the web container starts. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
+Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. In a [Laravel Rust](rust.md) or [Laravel Go](go.md) app, it writes `type: "rust"` or `type: "go"` with a Postgres database, a queue worker, and an `infra/deploy.sh` that runs the migrations when the web container starts, and adds `.env.*` and `!.env.example` (in addition to `.sst`) to `.gitignore`. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
 
 ```bash
 npx sst-laravel init
@@ -216,7 +216,7 @@ The log commands need `ecs:ListClusters`, `logs:DescribeLogGroups`, and `logs:Fi
 
 ## `logs:errors`
 
-Groups the Laravel and PHP errors of a window with CloudWatch Logs Insights: each group with its count, first and last time, level, latest message, and the service and task of the latest one. It exits `1` when there are any errors, `0` when there are none, and `2` when it could not check.
+Groups errors over a time window with CloudWatch Logs Insights: each group shows its count, first and last seen times, level, latest message, and the service and task of the latest occurrence. It exits `1` when there are any errors, `0` when there are none, and `2` when it could not check.
 
 ```bash
 npx sst-laravel logs:errors --stage production --since 24h
@@ -228,7 +228,7 @@ npx sst-laravel logs:errors worker --stage production --start 2026-10-18 --end 2
 - `--limit <groups>` - Most groups to list (default: 50)
 - `--json` - Print one JSON document
 
-An error with an exception is grouped by its class and file; one without, by its message. It reads JSON Laravel logs (`level` 400 and up), text Laravel logs (`ERROR`, `CRITICAL`, `ALERT`, and `EMERGENCY`), and PHP fatal and parse errors.
+An error with an exception or typed error is grouped by its class/type and source location; one without, by its message. It reads JSON Laravel logs (`level` 400 and up), text Laravel logs (`ERROR`, `CRITICAL`, `ALERT`, and `EMERGENCY`), PHP fatal and parse errors, and [Laravel Rust](rust.md) and [Laravel Go](go.md) JSON logs (`"level":"error"`).
 
 ## `env:push`
 

@@ -6,7 +6,7 @@ SST Laravel automatically deploys and configures worker containers running your 
 
 ## Running the Laravel scheduler
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   workers: [
     {
@@ -17,11 +17,13 @@ const app = new LaravelService('MyLaravelApp', {
 });
 ```
 
+For PHP apps, `scheduler: true` runs `php artisan schedule:run` at the start of every minute. For [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, it runs `app schedule:work` (which runs due tasks every minute and waits for in-progress runs when the container stops).
+
 ## Running a queue worker
 
 `queue` runs `php artisan queue:work`, or `app queue:work` in a [Laravel Rust](rust.md) or [Laravel Go](go.md) app. `true` works the app's default connection and queue; pass the connection and the queues to work, in priority order:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   workers: [
     {
@@ -36,7 +38,9 @@ When the queue worker exits, the container stops, so ECS replaces it, as with Ho
 
 ## Running Laravel Horizon
 
-```js
+> **PHP apps only.** Setting `horizon` fails on [Laravel Rust](rust.md) and [Laravel Go](go.md) apps — use `queue` instead.
+
+```ts
 const app = new LaravelService('MyLaravelApp', {
   workers: [
     {
@@ -49,7 +53,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 ## Running custom commands
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   workers: [
     {
@@ -71,9 +75,9 @@ For the scheduler, set `scheduler: true` rather than a `php artisan schedule:wor
 
 Each task runs as `www-data` under [s6-overlay](https://github.com/just-containers/s6-overlay), which restarts it in place when it exits. Task names can use letters, numbers, `.`, `_`, and `-`. Names that s6-overlay or the images already use (`user`, `user2`, `base`, `top`, `fix-attrs`, `legacy-cont-init`, `legacy-services`, `nginx`, `php-fpm`, or anything starting with `s6rc-`) are rejected.
 
-To start a task only after another one, list it in `dependencies`. A task can depend on the other tasks of the same container, and in the web container also on `nginx` and `php-fpm`. The deploy fails before building anything when a dependency names a service the container doesn't have:
+To start a task only after another one, list it in `dependencies`. A task can depend on the other tasks of the same container (including `laravel-horizon`, `laravel-scheduler`, and `laravel-queue` when enabled), on `nginx` and `php-fpm` in a PHP web container, or on `laravel-server` in a [Laravel Rust](rust.md) or [Laravel Go](go.md) web container. The deploy fails before building anything when a dependency names a service the container doesn't have:
 
-```js
+```ts
 tasks: {
   'pulse': {
     command: 'php artisan pulse:work',
@@ -84,14 +88,15 @@ tasks: {
 
 ## When a process exits
 
-- In workers, when Horizon, the scheduler, or the queue worker exits, the container stops with the process's exit code, so ECS replaces the task. A deploy whose new Horizon or scheduler keeps exiting therefore fails and is rolled back, instead of looking healthy while the process restarts over and over.
-- Custom `tasks`, Reverb, and every process in the web container are restarted in place by s6, so a crash never interrupts HTTP traffic.
+- In workers, when Horizon, the scheduler, or the queue worker exits, the container stops with the process's exit code, so ECS replaces the task. A deploy whose new worker process keeps exiting therefore fails and is rolled back, instead of looking healthy while the process restarts over and over.
+- In a [Laravel Rust](rust.md) or [Laravel Go](go.md) web container, when the HTTP server (`laravel-server`) exits, the container also stops so ECS replaces it.
+- Custom `tasks`, Reverb, and background processes in the web container are restarted in place by s6, so a background crash never interrupts HTTP traffic.
 
 ## Background processes in the web container
 
-For smaller applications, you can run Horizon, the scheduler, a queue worker, or any custom long-running command inside the web container instead of paying for a dedicated worker service. The `web` block accepts the same `horizon`, `scheduler`, `queue`, and `tasks` options as `workers[]`:
+For smaller applications, you can run Horizon (PHP), the scheduler, a queue worker, or any custom long-running command inside the web container instead of paying for a dedicated worker service. The `web` block accepts the same `horizon`, `scheduler`, `queue`, and `tasks` options as `workers[]`:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: 'app.example.com',
@@ -108,6 +113,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 A few things to keep in mind:
 
-- Background processes share the web container's CPU and memory with nginx and PHP-FPM. If they need dedicated resources, use a `workers` entry instead.
-- In the web container, s6 restarts a process that exits in place, so a crash never interrupts HTTP traffic. See [When a process exits](#when-a-process-exits).
-- If the web service scales beyond one container, every replica runs these processes. Horizon handles this fine (shared queue), but scheduled jobs should use `onOneServer()` backed by a shared cache store to avoid running more than once.
+- Background processes share the web container's CPU and memory with the HTTP server. If they need dedicated resources, use a `workers` entry instead.
+- In the web container, s6 restarts background processes in place, so a crash never interrupts HTTP traffic. See [When a process exits](#when-a-process-exits).
+- In a [Laravel Rust](rust.md) or [Laravel Go](go.md) app, adding `queue`, `scheduler`, or `tasks` to `web` increases the container's ECS stop timeout from 30 seconds to 120 seconds so in-flight jobs can finish cleanly.
+- If the web service scales beyond one container, every replica runs these processes. Queues handle this fine (shared queue), but scheduled jobs should use `onOneServer()` (PHP), `on_one_runner()` (Rust), or `OnOneRunner` (Go) backed by a shared cache store to avoid running more than once.

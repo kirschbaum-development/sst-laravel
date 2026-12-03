@@ -21,7 +21,7 @@ On top of these, SST Laravel [adds variables](#variables-sst-laravel-adds) for l
 
 If you want SST Laravel to use an environment file, configure the `config.environment.file` entry. The configuration below uses a file named `.env.$STAGE` (e.g. `.env.production`) as the containers' environment.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   // ...
   config: {
@@ -34,7 +34,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 You can also configure it to use simply `.env`.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   // ...
   config: {
@@ -53,7 +53,7 @@ The deploy reads the file when it starts, so the file can come from anywhere: S3
 
 To set individual variables in `sst.config.ts`, use `config.environment.vars`:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   // ...
   config: {
@@ -71,7 +71,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 You can also use SST Secrets to store your environment variables. This is a more secure way to store your environment variables.
 
-```js
+```ts
 const APP_KEY = new sst.Secret("APP_KEY");
 const DB_PASSWORD = new sst.Secret("DB_PASSWORD");
 
@@ -86,7 +86,7 @@ This will automatically add them to the environment of your Laravel application.
 
 For a more robust environment variable management solution similar to Laravel Vapor, you can use the `RemoteEnvVault` component. This stores your environment variables in AWS Secrets Manager and provides CLI commands to push and pull secrets.
 
-```js
+```ts
 const { RemoteEnvVault, LaravelService } = await import("@kirschbaum-development/sst-laravel");
 
 const env = new RemoteEnvVault("Env");
@@ -102,7 +102,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 The secrets are stored in AWS Secrets Manager at the path `/{app-name}/{stage}/env`. You can also use a custom path:
 
-```js
+```ts
 const env = new RemoteEnvVault("Env", {
   path: `/custom/${$app.stage}/env`
 });
@@ -202,7 +202,7 @@ Execution roles that you bring with `advanced.executionRole` get a policy attach
 
 Set `config.environment.kms` to `true` to encrypt the environment with a customer-managed KMS key that only the services can decrypt. Even someone who can read the bucket or the secret can't read the values, and CloudTrail logs every decryption. The key costs about $1 a month.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   // ...
   config: {

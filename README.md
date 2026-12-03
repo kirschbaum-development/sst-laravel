@@ -32,4 +32,4 @@ Development of this package is sponsored by Kirschbaum Development Group, a deve
 
 ## License
 
-The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
+The MIT License (MIT).

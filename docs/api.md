@@ -108,7 +108,7 @@ new LaravelService("MyApp", {
 - **Type:** `Array<Resource | { resource: Resource; envFrom?: EnvCallback }>`
 - **Description:** Resources to link to the Laravel application. Supports SST resources like databases, Redis, email services, queues, and S3 buckets. When linked, environment variables are automatically configured.
 
-Supported resources with automatic environment variable injection:
+Supported resources with automatic environment variable injection (PHP apps; for [Laravel Rust](rust.md#linked-resources) and [Laravel Go](go.md#linked-resources), linked databases and Redis inject URL variables — `DATABASE_URL` and `REDIS_URL`, plus `AWS_DEFAULT_REGION` for AWS services, and no `DB_CONNECTION` for Go):
 - `Postgres` - Sets `DB_CONNECTION`, `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_PORT`
 - `Mysql` - Sets `DB_CONNECTION`, `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_PORT`
 - `Aurora` - Sets database variables based on port (5432 for Postgres, 3306 for MySQL)
@@ -181,7 +181,7 @@ With an `sst.aws.Vpc`, containers run in the private subnets when the VPC has NA
 - **Type:** `ClusterArgs["transform"]`
 - **Description:** Transform the ECS cluster, as on SST's Cluster component. The services have their own `transform` under `advanced`.
 
-```js
+```ts
 transform: {
   cluster: (args) => {
     args.settings = [{ name: 'containerInsights', value: 'enhanced' }];
@@ -431,7 +431,7 @@ web: {
 
 #### `web.tasks`
 - **Type:** `Input<{ [key: string]: Input<{ command: Input<string>; dependencies?: Input<string[]> }> }>`
-- **Description:** Custom long-running commands supervised inside the web container, keyed by task name. `dependencies` lists services that must start first: other tasks of the same container, `base` (s6-overlay's setup, which every task depends on anyway), `nginx`, and `php-fpm`. A dependency on anything else fails the deploy before anything is built. In a Laravel Rust or Go app, the server is the `laravel-server` task, which other tasks may depend on and which no task may be named; run the app's commands as `app <command>`.
+- **Description:** Custom long-running commands supervised inside the web container, keyed by task name. `dependencies` lists services that must start first: other tasks of the same container (including `laravel-horizon`, `laravel-scheduler`, and `laravel-queue` when enabled), `base` (s6-overlay's setup, which every task depends on anyway), `nginx`, and `php-fpm`. A dependency on anything else fails the deploy before anything is built. In a Laravel Rust or Go app, the server is the `laravel-server` task, which other tasks may depend on and which no task may be named; run the app's commands as `app <command>`.
 
 **Example:**
 ```typescript
@@ -501,11 +501,11 @@ workers: [
 #### `workers[].scheduler`
 - **Type:** `Input<boolean>`
 - **Default:** `false`
-- **Description:** Run the Laravel scheduler: `php artisan schedule:run` at the start of every minute, like `schedule:work`, but with the output and errors of the tasks apart, so the JSON log lines of a task stay whole. When it exits, the container stops with its exit code and ECS replaces the task.
+- **Description:** Run the Laravel scheduler: `php artisan schedule:run` at the start of every minute (like `schedule:work`, but with output and errors separated so JSON log lines stay whole), or `app schedule:work` in a Laravel Rust or Go app (use `on_one_runner()` in Rust or `OnOneRunner` in Go with a shared cache store when scaling). When it exits, the container stops with its exit code and ECS replaces the task.
 
 #### `workers[].tasks`
 - **Type:** `Input<{ [key: string]: Input<{ command: Input<string>; dependencies?: Input<string[]> }> }>`
-- **Description:** Custom long-running commands, keyed by task name. s6 restarts them in place when they exit. `dependencies` lists services that must start first: other tasks of the same worker (including `laravel-horizon` and `laravel-scheduler` when enabled), or `base`. A dependency on anything else fails the deploy before anything is built.
+- **Description:** Custom long-running commands, keyed by task name. s6 restarts them in place when they exit. `dependencies` lists services that must start first: other tasks of the same worker (including `laravel-horizon`, `laravel-scheduler`, and `laravel-queue` when enabled), or `base`. A dependency on anything else fails the deploy before anything is built.
 
 **Example:**
 ```typescript
@@ -583,7 +583,7 @@ workers: [
 ### `reverb`
 - **Type:** `boolean | LaravelReverbArgs`
 - **Default:** `false`
-- **Description:** Configuration for a dedicated Laravel Reverb service. When enabled, SST Laravel creates a worker-style service that runs `php artisan reverb:start` and exposes it through a load balancer.
+- **Description:** Configuration for a dedicated Laravel Reverb service (PHP and Laravel Rust apps; not supported with `type: "go"`). When enabled, SST Laravel creates a worker-style service that runs `php artisan reverb:start` (or `exec app reverb:start` in a Laravel Rust app) and exposes it through a load balancer.
 
 **Example:**
 ```typescript
@@ -727,7 +727,7 @@ new EcsEventRecorder('TasksEvents', { cluster: tasks });
 #### `config.php`
 - **Type:** `Input<number>`
 - **Default:** `8.4`
-- **Description:** PHP version. Available versions: 8.1, 8.2, 8.3, 8.4, 8.5
+- **Description:** PHP apps only. PHP version. Available versions: 8.1, 8.2, 8.3, 8.4, 8.5. Fails the deploy with `type: "rust"` or `"go"`.
 
 #### `config.rust`
 - **Type:** `LaravelRustArgs`
@@ -765,7 +765,7 @@ config: {
 #### `config.phpExtensions`
 - **Type:** `Input<string[]>`
 - **Default:** `[]`
-- **Description:** Additional PHP extension names to install in every web, worker, and Reverb image. Keeps the extensions in the base image and the package's `gd` and `intl`. Installed with ServerSideUp's `install-php-extensions` before `config.buildCommands`. Accepts names such as `imagick` and `pdo_pgsql`, one per entry; version constraints, URLs, and installer flags are not supported. Duplicate names are ignored. Failed installation fails the image build.
+- **Description:** PHP apps only (fails the deploy with `type: "rust"` or `"go"`). Additional PHP extension names to install in every web, worker, and Reverb image. Keeps the extensions in the base image and the package's `gd` and `intl`. Installed with ServerSideUp's `install-php-extensions` before `config.buildCommands`. Accepts names such as `imagick` and `pdo_pgsql`, one per entry; version constraints, URLs, and installer flags are not supported. Duplicate names are ignored. Failed installation fails the image build.
 
 ```ts
 config: {
@@ -791,7 +791,7 @@ config: {
 #### `config.opcache`
 - **Type:** `Input<boolean>`
 - **Default:** `true`
-- **Description:** PHP Opcache should be enabled?
+- **Description:** PHP apps only (fails the deploy with `type: "rust"` or `"go"`). Whether PHP OPcache should be enabled.
 
 #### `config.logFormat`
 - **Type:** `'json' | 'text'`
@@ -813,8 +813,8 @@ config: {
 - **Description:** Environment variable configuration.
 
 ##### `config.environment.file`
-- **Type:** `Input<string>`
-- **Description:** Use this option if you want to import an .env file during build. By default, SST Laravel won't use your .env file since that might be the wrong file when deploying from your local machine.
+- **Type:** `Input<string>` (plain `string` required for `type: "rust"` or `"go"`)
+- **Description:** Use this option if you want to import an .env file during build. By default, SST Laravel won't use your .env file since that might be the wrong file when deploying from your local machine. Must be a plain string (not a Pulumi `Output`) when `type` is `"rust"` or `"go"`.
 
 **Example:**
 ```typescript
@@ -826,9 +826,9 @@ config: {
 ```
 
 ##### `config.environment.autoInject`
-- **Type:** `Input<boolean>`
+- **Type:** `Input<boolean>` (plain `boolean` required for `type: "rust"` or `"go"`)
 - **Default:** `true`
-- **Description:** Set this to false in case you don't want to auto inject environment variables from your linked resources.
+- **Description:** Set this to false in case you don't want to auto inject environment variables from your linked resources. Must be a plain boolean (not a Pulumi `Output`) when `type` is `"rust"` or `"go"`.
 
 ##### `config.environment.vars`
 - **Type:** `FunctionArgs["environment"]`
@@ -907,22 +907,22 @@ config: {
 
 ### `url`
 - **Type:** `Output<string> | undefined`
-- **Description:** The URL of the web service. If `web.domain` is set, returns the custom domain URL. Otherwise, returns the auto-generated load balancer URL. `undefined` when no `web` service is configured.
+- **Description:** The URL of the web service. If `web.domain` is set, returns the custom domain URL. Otherwise, returns the auto-generated load balancer URL (`http://` only). `undefined` when no `web` service is configured.
 
 **Example:**
 ```typescript
 const app = new LaravelService("MyApp", { ... });
-console.log(app.url); // https://example.com or https://xyz.elb.amazonaws.com
+console.log(app.url); // https://example.com or http://xyz.elb.amazonaws.com
 ```
 
 ### `reverbUrl`
 - **Type:** `Output<string> | undefined`
-- **Description:** The URL of the Reverb service. If `reverb.domain` is set, returns the custom domain URL. Otherwise, returns the auto-generated load balancer URL. `undefined` when no `reverb` service is configured.
+- **Description:** The URL of the Reverb service. If `reverb.domain` is set, returns the custom domain URL. Otherwise, returns the auto-generated load balancer URL (`http://` only). `undefined` when no `reverb` service is configured.
 
 **Example:**
 ```typescript
 const app = new LaravelService("MyApp", { ... });
-console.log(app.reverbUrl); // https://ws.example.com or https://xyz.elb.amazonaws.com
+console.log(app.reverbUrl); // https://ws.example.com or http://xyz.elb.amazonaws.com
 ```
 
 ### `deployment`

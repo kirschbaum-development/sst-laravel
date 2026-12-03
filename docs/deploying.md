@@ -2,12 +2,14 @@
 
 ## What goes into the image
 
-The deploy builds a Docker image of your project folder on your machine and uploads it to a private registry (ECR) in your AWS account. The Dockerfile copies the folder as it is: it doesn't run `composer install` or `npm run build`. Before you deploy:
+For PHP apps, the deploy builds a Docker image of your project folder on your machine and uploads it to a private registry (ECR) in your AWS account. The Dockerfile copies the folder as it is: it doesn't run `composer install` or `npm run build`. Before you deploy:
 
 ```bash
 composer install
 npm run build
 ```
+
+> **Laravel Rust and Laravel Go:** Skip `composer install` and `npm run build` — `Dockerfile.rust` and `Dockerfile.go` compile the binary and build the frontend inside Docker. See [Laravel Rust](rust.md#how-the-app-is-built) and [Laravel Go](go.md#how-the-app-is-built).
 
 `vendor/` comes from your machine, dev packages included, and needs the PHP version it was installed with (`config.php`, which `init` sets to your local version). To ship a smaller image, build in CI with `composer install --no-dev --optimize-autoloader` (see [Deploying from GitHub Actions](#deploying-from-github-actions)).
 
@@ -86,30 +88,15 @@ Without a domain, the app URL is the load balancer address and serves `http://` 
 
 ## Upgrading from 0.7.1
 
-The package supports SST `^4.17.1`. The Dockerfiles now use a read-only build-context mount to copy the app while excluding `.sst` entirely, including from intermediate image layers. Only the selected component's generated environment, deployment script, and service configuration are copied to their intended destinations. Existing `.dockerignore` rules remain effective.
-
-No `docker-build` override is required for these Dockerfiles. SST 4.17.1 selects provider 0.0.14, whose embedded validator rejects `COPY --exclude` even with a modern Docker daemon and `# syntax=docker/dockerfile:1`. The regression suite calls that provider's actual Check RPC with SST-generated image inputs. Recon verified 0.0.22 for the old Dockerfiles; that is a working version, not an established minimum. SST selects providers before components run, so this package does not attempt to change provider versions inside `LaravelService`.
-
-Managed web, worker, and Reverb images now default to `retainOnDelete: true`. SST 4.17.1's [shared Fargate image builder](https://github.com/sst/sst/blob/v4.17.1/platform/src/components/aws/fargate.ts) uses `docker-build.Image` for both services and tasks and feeds its digest into ECS. The provider's [delete implementation](https://github.com/pulumi/pulumi-docker-build/blob/v0.0.14/provider/internal/image.go) deletes remote manifests by digest. A replaced resource can therefore delete the replacement's image when both builds produce the same digest. ECS services, task definitions, and other resources are not retained by this change.
+The package supports SST `^4.17.1` without any `docker-build` provider override. Managed web, worker, and Reverb images default to `retainOnDelete: true` so replacing an image resource cannot delete an ECR manifest still referenced by the replacement when both produce the same digest.
 
 Upgrade in this order:
 
-1. Update sst-laravel and add `deployment: app.deployment` to the existing outputs. Keep existing SST/provider pins and user transforms. Deploy once without changing provider versions or deliberately replacing image resources; this records retention in the existing image resources' state.
-2. Only after that deployment succeeds, make a separate provider/SST upgrade if needed. A real Pulumi engine regression confirms that setting retention for the first time in the same operation that replaces an unretained image does **not** protect the old resource.
-3. Run the default verified deploy (or `status --stage <stage> --wait`). If an image was already deleted, retention cannot restore it: rebuild and push the missing content, then recheck the exact task definition and digest.
+1. Update `@kirschbaum-development/sst-laravel` and add `deployment: app.deployment` to your `run()` outputs. Keep any existing SST or `docker-build` provider pins and deploy once — this records `retainOnDelete` in state on the existing image resources.
+2. Only after that deployment succeeds, apply any separate SST or provider upgrade. Setting retention in the same operation that replaces an unretained image does **not** protect the old resource.
+3. Verify with `npx sst-laravel deploy` (or `npx sst-laravel status --stage <stage> --wait`). If a manifest was already deleted, rebuild and push it, then recheck.
 
-If an app already pins 0.0.22, keep that pin during step 1; there is no need to downgrade. Standalone `sst.aws.Task` resources remain app-owned: set their image retention through their own `transform.image` hook and persist it before replacement. The library neither changes those resources nor adds Recon-specific checks.
-
-Retained image manifests can continue to incur storage costs after replacement or stage removal. Cleanup belongs to the owner of SST's shared ECR repository: inventory active services, standalone tasks, and revisions needed for rollback before removing a digest. ECR lifecycle policies and manual deletion still apply; retention does not override them. Avoid blanket pruning of the shared repository. Experts who manage image ownership separately can explicitly set `opts.retainOnDelete = false` in the service block's `advanced.transform.image` hook, accepting the replacement risk. Image function/object transforms and user dependencies are preserved.
-
-### Regression coverage and limits
-
-- `npm test`: expected revisions, rollback without history, missing services/images, sidecars, opt-in external tasks, stage records, and transform preservation with mocked AWS responses.
-- `npm run test:component`: real installed SST component graph and strict type checking; actual selected Pulumi Docker provider Check RPC for both Dockerfiles, with the old `--exclude` syntax as a negative control on 0.0.14. AWS resources and image builds are mocked. Install the selected provider plugin first, or set `SST_DOCKER_BUILD_PROVIDER` to its binary.
-- `npm run test:lifecycle`: real Pulumi engine and a local deterministic registry stand-in; replaces two resources referencing the same digest, with and without previously persisted retention. Requires Pulumi (SST's installed binary works).
-- `npm run test:containers`: real images and processes through Docker or Podman, including `.sst` exclusion, dotfiles, generated environment, and ownership. This alone cannot exercise Pulumi's parser.
-
-These tests do not perform a live AWS provider upgrade, delete an ECR manifest, or induce an ECS rollback. Those AWS interactions remain mocked; the engine test models the provider's documented digest deletion. Upstream SST/Pulumi still own generic image replacement safety, provider parser upgrades, and protection for independently declared tasks.
+Retained image manifests remain in ECR after replacement or `sst remove` and can incur storage costs until cleaned up manually (inventory active services, standalone tasks, and rollback revisions before pruning). To opt out on a managed service, set `opts.retainOnDelete = false` in `advanced.transform.image`. Standalone `sst.aws.Task` resources are app-owned and need their own `transform.image` retention if desired.
 
 ## Removing a stage
 
@@ -123,7 +110,7 @@ It removes the stage's resources according to their retention settings. Managed 
 
 The containers run PHP 8.4 unless you set `config.php`. The available versions are 8.1, 8.2, 8.3, 8.4, and 8.5. The images build on the [ServerSideUp PHP images](https://serversideup.net/open-source/docker-php/) v5, which don't support 7.4 and 8.0. OPcache is on in every container. Set `config.opcache` to `false` to turn it off:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   config: {
     php: 8.4,
@@ -134,7 +121,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 ## Customizing the images
 
-Use `config.phpExtensions` to install additional PHP extensions and `config.buildCommands` to install OS packages or write configuration files. Both apply to every web, worker, and Reverb image in this `LaravelService`:
+Use `config.phpExtensions` (PHP apps only) to install additional PHP extensions and `config.buildCommands` to install OS packages or write configuration files in the final runtime image. Both apply to every web, worker, and Reverb image in this `LaravelService`. On [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, `config.phpExtensions` fails the deploy and `config.buildCommands` runs in the final runtime stage (not the compile stages).
 
 ```ts
 const app = new LaravelService('MyLaravelApp', {
@@ -165,7 +152,7 @@ Keep secrets out of both options: Docker build arguments can appear in image met
 
 A deployment script runs each time a container starts. Use it for migrations, caching, and similar steps:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   config: {
     deployment: {
@@ -196,6 +183,8 @@ php artisan migrate --force
 
 Only run migrations once the stage has a persistent database. Otherwise, they have nowhere to run and the containers fail to start.
 
+For [Laravel Rust](rust.md#migrations) and [Laravel Go](go.md#migrations), invoke `app migrate --force` when `[ "$CONTAINER_TYPE" = "web" ]` (`init` generates `infra/deploy.sh` for you). Note that Laravel Rust's `migrate` takes no database lock, so remove the startup script before scaling `web` above 1 container; Laravel Go's `migrate` holds a lock and is safe when scaling out.
+
 ## Deploying from GitHub Actions
 
 `sst-laravel github-iam` creates an IAM role that GitHub Actions can assume through OIDC, so your workflow deploys without stored AWS keys:
@@ -209,3 +198,5 @@ It creates the GitHub OIDC provider in your AWS account if it's missing, creates
 The workflow needs your environment variables. With [`RemoteEnvVault`](environment-variables.md#aws-secrets-manager-remoteenvvault), the deploy fetches them. With `config.environment.file`, write the file in a step before the deploy, from S3, 1Password, or a GitHub Actions secret: [Environment File Sources](environment-file-sources.md) has the steps.
 
 The printed workflow deploys with `npx sst-laravel deploy`, so the job fails when ECS rolls the new revision back. A workflow that runs `npx sst deploy` stays green in that case: add a step with `npx sst-laravel status --stage production --wait` after it.
+
+> **Laravel Rust and Laravel Go in CI:** Cargo and Go build caches live in local Docker BuildKit cache mounts and are not pushed to ECR. On ephemeral GitHub-hosted runners, any code change recompiles all dependencies from scratch. Use a runner that preserves Docker build state between runs if build times matter.

@@ -49,7 +49,7 @@ See [CLI](cli.md) for every option.
 
 ### JSON logs
 
-Each stack trace line of a text log arrives in CloudWatch as an event of its own. SST Laravel sets Laravel's `LOG_STDERR_FORMATTER` to a JSON formatter, unless your environment sets it, so each log entry is one line, and Logs Insights can read its fields. It is Monolog's JSON formatter, which leaves the stack trace out. Set `config.logFormat: "text"` to keep Laravel's text lines. See [`config.logFormat`](api.md).
+Each stack trace line of a text log arrives in CloudWatch as an event of its own. For PHP apps, SST Laravel sets `LOG_STDERR_FORMATTER` to Monolog's JSON formatter (`Monolog\Formatter\JsonFormatter`) unless your environment sets it, so each log entry is one line and Logs Insights can read its fields (the formatter leaves the stack trace out). For [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, SST Laravel sets `LOG_FORMAT=json` unless your environment sets `LOG_FORMAT`. Set `config.logFormat: "text"` to keep the framework's text lines. See [`config.logFormat`](api.md#configlogformat).
 
 ### The ECS events
 
@@ -72,7 +72,7 @@ When a background process exits, its s6 `finish` script logs a JSON line before 
 
 ### The scheduler
 
-`scheduler: true` runs `php artisan schedule:run` at the start of every minute, like `schedule:work`. `schedule:work` itself writes the output and errors of the tasks together, so a line a task logs ends up after the task's "Running" line and isn't JSON any more. Run the scheduler with `scheduler: true` rather than as a `schedule:work` task.
+For PHP apps, `scheduler: true` runs `php artisan schedule:run` at the start of every minute, like `schedule:work`. `schedule:work` itself writes the output and errors of the tasks together, so a line a task logs ends up after the task's "Running" line and isn't JSON any more. Run the scheduler with `scheduler: true` rather than as a `schedule:work` task. For [Laravel Rust](rust.md) and [Laravel Go](go.md) apps, `scheduler: true` runs `app schedule:work`, which handles minute scheduling and graceful shutdown natively.
 
 ## The events
 

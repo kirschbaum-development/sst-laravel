@@ -16,7 +16,17 @@ This package deploys a full-blown infrastructure in AWS, with zero downtime depl
 
 Behind the scenes, we use the powerful PHP containers from [Serverside Up](https://serversideup.net/open-source/docker-php/).
 
-It also deploys [Laravel Rust](https://laravel.com/rust) and [Laravel Go](https://laravel.com/go) apps, as an experimental feature: set `type: "rust"` or `type: "go"`, and the image builds the app's binary and frontend. See [Laravel Rust](rust.md) and [Laravel Go](go.md).
+It also deploys [Laravel Rust](https://laravel.com/rust) and [Laravel Go](https://laravel.com/go) apps, as an experimental feature: set `type: "rust"` or `type: "go"`, and the image compiles the app's binary and frontend.
+
+| | Laravel (PHP) | Laravel Rust (experimental) | Laravel Go (experimental) |
+| --- | --- | --- | --- |
+| `type` | `"php"` (default) | `"rust"` | `"go"` |
+| Image build | Copies local `vendor/` and `public/build` | Compiles binary (`cargo build --release`) and frontend in Docker | Compiles binary (`go build`, cgo off) and frontend in Docker |
+| Web server | nginx + PHP-FPM | App binary (`app`) on port 8080 | App binary (`app`) on port 8080 |
+| Queues & Horizon | `horizon: true` or `queue` | `queue` (with `concurrency`) | `queue` (with `concurrency`) |
+| Reverb | Supported | Supported (`reverb` Cargo feature) | Not supported (local-only in Laravel Go) |
+| Linked DB / Redis vars | `DB_*`, `REDIS_*` | `DB_CONNECTION`, `DATABASE_URL`, `REDIS_URL` | `DATABASE_URL`, `REDIS_URL` |
+| Guide | [Getting Started](getting-started.md) | [Laravel Rust](rust.md) | [Laravel Go](go.md) |
 
 [Why SST Laravel](why-sst-laravel.md) explains what this setup gives you: infrastructure as code, auto-scaling, linked AWS resources, and security without long-lived AWS keys.
 
@@ -34,6 +44,8 @@ npx sst-laravel deploy --stage dev
 ```
 
 `init` creates a minimal `sst.config.ts`: a VPC and one small web container that reads its environment from `.env.<stage>`. Before the first deploy, create `.env.dev` and trust the load balancer in your app. [Getting Started](getting-started.md) walks through each step.
+
+> **Using Laravel Rust or Laravel Go?** Skip `npm run build` (the Docker image compiles the binary and frontend for you) and follow the [Laravel Rust](rust.md#quick-start) or [Laravel Go](go.md#quick-start) quick start instead.
 
 From there, add what your application needs:
 
@@ -79,20 +91,37 @@ It copies the skill from the installed package, so it matches your version. With
 
 The documentation also lives in [`docs/`](README.md) and ships with the npm package:
 
+### Start here
+
 | Page | What it covers |
 | --- | --- |
 | [Onboard your agent](#onboard-your-agent) | Set up your coding agent with the SST Laravel skill and deployment instructions. |
 | [Why SST Laravel](why-sst-laravel.md) | What SST is, and what the setup gives you: infrastructure as code, auto-scaling, linked AWS resources, and security. |
-| [Getting Started](getting-started.md) | Requirements, installation, the generated `sst.config.ts`, the first deploy, and checking it. |
+| [Getting Started](getting-started.md) | Requirements, installation, the generated `sst.config.ts`, the first deploy, and checking it (PHP). |
+
+### Experimental runtimes
+
+| Page | What it covers |
+| --- | --- |
+| [Laravel Rust](rust.md) | Experimental: deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"` — quick start, app setup, workers, linked resources, and image builds. |
+| [Laravel Go](go.md) | Experimental: deploy a [Laravel Go](https://laravel.com/go) app with `type: "go"` — quick start, app setup, workers, linked resources, and image builds. |
+
+### Services & configuration
+
+| Page | What it covers |
+| --- | --- |
 | [Web](web.md) | The HTTP service: domain, container size, scaling, health check, HTTPS redirect, and access logs. |
-| [Workers](workers.md) | Horizon, the scheduler, and custom commands in worker containers or in the web container. |
+| [Workers](workers.md) | Queue workers, Horizon, the scheduler, and custom commands in worker containers or in the web container. |
 | [Reverb](reverb.md) | A dedicated Laravel Reverb service for WebSockets, with its own domain. |
-| [Laravel Rust](rust.md) | Experimental: deploy a [Laravel Rust](https://laravel.com/rust) app with `type: "rust"`: how the image is built, what runs, its environment, and linked resources. |
-| [Laravel Go](go.md) | Experimental: deploy a [Laravel Go](https://laravel.com/go) app with `type: "go"`: how the image is built, what runs, its environment, and linked resources. |
 | [Load Balancer](load-balancer.md) | The secure defaults of the load balancer, the IP allowlist, and access logs in S3. |
 | [Environment Variables](environment-variables.md) | Environment files, SST secrets, `RemoteEnvVault` (AWS Secrets Manager), and the variables SST Laravel adds. |
 | [Environment File Sources](environment-file-sources.md) | Fetch the environment file from S3, 1Password, or a GitHub Actions secret before each deploy, on your machine and in CI. |
 | [Linking Resources](linking-resources.md) | Linked databases, Redis, and buckets, PlanetScale, custom variable names, and IAM permissions. |
+
+### Operations & reference
+
+| Page | What it covers |
+| --- | --- |
 | [Deploying](deploying.md) | The `deploy` command, readiness and status checks, PHP settings, image customization, the deployment script, and GitHub Actions. |
 | [Monitoring](monitoring.md) | Read-only checks for scripts and scheduled agents: the health of a window, stopped tasks and process restarts, and grouped errors. |
 | [CLI](cli.md) | Every `sst-laravel` command and its options. |
@@ -108,11 +137,11 @@ The documentation also lives in [`docs/`](README.md) and ships with the npm pack
 
 ## Roadmap
 
-* Ability to extend base Docker images;
-* Add support for Inertia SSR;
-* Add support for Octane with FrankenPHP;
-* Dev mode;
-* ...what else are we missing?
+- Stabilize Laravel Rust and Laravel Go support as the frameworks reach 1.0, including CI build-dependency caching
+- Add support for Inertia SSR
+- Add support for Octane with FrankenPHP
+- Ability to extend base Docker images
+- Dev mode
 
 ## Changelog
 
@@ -128,4 +157,4 @@ Development of this package is sponsored by Kirschbaum Development Group, a deve
 
 ## License
 
-The MIT License (MIT). Please see [License File](../LICENSE.md) for more information.
+The MIT License (MIT).

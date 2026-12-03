@@ -46,13 +46,16 @@ The commands use the AWS CLI's credentials. With several named profiles, export 
 
 ## Assets load over HTTP instead of HTTPS
 
-SST Laravel puts the container behind a load balancer, so you must configure your Laravel application to trust the load balancer's IP addresses. You can do this by configuring the trusted proxies in `bootstrap/app.php`. If you deployed your app and it's trying to load assets using HTTP instead of HTTPS, this is likely the issue.
+SST Laravel puts the container behind a load balancer, so your application must trust the load balancer as a proxy. Otherwise generated URLs and assets may use `http://` instead of `https://`, and client IP detection returns the load balancer's IP.
 
-```php
-->withMiddleware(function (Middleware $middleware) {
-    $middleware->trustProxies(at: '*');
-})
-```
+- **PHP (`bootstrap/app.php`):**
+  ```php
+  ->withMiddleware(function (Middleware $middleware) {
+      $middleware->trustProxies(at: '*');
+  })
+  ```
+- **Laravel Rust (`src/app.rs`):** `middleware.trust_proxies(["10.0.0.0/8"]);` (see [Laravel Rust](rust.md#app-code-requirements)).
+- **Laravel Go (`bootstrap/app.go`):** `m.Proxies = []string{"10.0.0.0/8"}` (see [Laravel Go](go.md#app-code-requirements)).
 
 ## loadBalancer does not take "rules"
 
@@ -62,7 +65,7 @@ SST Laravel puts the container behind a load balancer, so you must configure you
 
 Since version 0.6, `loadBalancer` holds the [load balancer options](load-balancer.md). The SST load balancer config (`rules`, `ports`, `domain`, `health`) moved to `advanced.loadBalancer`:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     advanced: {
@@ -107,3 +110,33 @@ If you are getting the following error when deploying (usually via CI/CD), the i
 ## Unknown Dockerfile flag `exclude`, or missing ECR images after an upgrade
 
 See [upgrading from 0.7.1](deploying.md#upgrading-from-071). The old `COPY --exclude` failure comes from Pulumi's embedded validator, so updating Docker alone is insufficient. The package Dockerfiles now work with SST 4.17.1's provider without a version override. Retention must be recorded before a separate image/provider replacement; it cannot recover a digest already deleted. Deploy/status verify the exact task definitions from the deployment output and fail if a referenced private ECR image is unavailable.
+
+## Laravel Rust and Laravel Go issues
+
+### Every page returns `400 Bad Request` except `/up`
+
+Laravel Rust and Laravel Go reject requests whose `Host` header does not match `APP_URL` (or its subdomains) unless other hosts are explicitly trusted. Check `APP_URL` in your env file and `config.environment.vars` — if you put a custom domain or CDN in front of the app, set `APP_URL` to that public `https://` URL. See [Laravel Rust `APP_URL`](rust.md#app_url) or [Laravel Go `APP_URL`](go.md#app_url).
+
+### Health check fails on `/up` and ECS rolls back
+
+Both runtimes check `/up` on the load balancer by default. Confirm your app registers `.health("/up")` in `src/app.rs` (Rust) or `Health: "/up"` in `bootstrap/app.go` (Go), or set `web.healthCheck.path` to match your health route. Run `npx sst-laravel doctor` to check.
+
+### Redis `CrossSlot` warnings (Rust) or cache flushing empties queues (Go)
+
+`sst.aws.Redis` runs in cluster mode by default. Create the Redis with `cluster: false`:
+
+```ts
+const redis = new sst.aws.Redis("MyRedis", { vpc, cluster: false });
+```
+
+Because ElastiCache cannot turn cluster mode off in place, migrate to a new Redis resource in two deploys. See [Laravel Rust Redis](rust.md#redis-cluster-mode) or [Laravel Go Redis](go.md#redis-cluster-mode).
+
+### App fails at startup with missing database driver or feature
+
+- **Laravel Rust:** Add the matching `laravel-rust` Cargo feature in `Cargo.toml` (`database-postgres`, `database-mysql`, `redis`, `sqs`, `ses`, `s3`, or `reverb`).
+- **Laravel Go:** Add the matching driver to `Drivers` in `bootstrap/app.go` (for MySQL, import `go.laravel.com/db/mysql`, add `mysql.Driver`, and run `go mod tidy`). Also remove any PHP-style `DB_CONNECTION=pgsql` from your env file — in Laravel Go `DB_CONNECTION` selects a named custom connection and stops startup if unknown.
+
+### Docker build fails on Go version mismatch, or sends gigabytes of `target/` (Rust)
+
+- **Laravel Go:** The image compiles with `GOTOOLCHAIN=local` (Go 1.27 by default). If `go.mod` requires a newer Go version, set `config.go.version` (for example `"1.28"`). Make sure `go.sum` is committed.
+- **Laravel Rust:** Ensure your `.dockerignore` includes `target` so Docker doesn't upload local Cargo build artifacts on every deploy (`npx sst-laravel doctor` checks this).

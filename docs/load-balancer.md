@@ -23,7 +23,7 @@ The `loadBalancer` block takes three options. They work the same on `web` and `r
 | [`ingressCidrs`](#ip-allowlist) | `['0.0.0.0/0']` | Only accepts traffic from the IP ranges you list, such as your CDN or WAF. |
 | [`accessLogs`](#access-logs-in-s3) | `false` | Ships the load balancer access logs to an S3 bucket. |
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: 'app.example.com',
@@ -43,7 +43,7 @@ The HTTPS listener uses `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, the policy
 
 To use another one of the [AWS security policies](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html), for example to support a client that needs older ciphers, set `sslPolicy`:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: 'app.example.com',
@@ -60,7 +60,7 @@ SST Laravel sets the policy on the HTTPS listener only. An HTTP listener rejects
 
 When a CDN or WAF such as Cloudflare sits in front of your application, anyone who knows the load balancer address can still go around it. `ingressCidrs` closes that door: the load balancer only accepts traffic from the ranges you list.
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: 'app.example.com',
@@ -77,7 +77,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 IPv4 and IPv6 ranges can go in the same list. If you prefer to keep them apart, pass an object:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     domain: 'app.example.com',
@@ -101,7 +101,7 @@ A few things to keep in mind:
 
 The load balancer can write a log line for every request it receives to S3, including the requests that never reach your containers. This is off by default, because it creates a bucket and adds storage cost to every stage. Set `accessLogs: true` and SST Laravel creates the bucket for you:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     loadBalancer: {
@@ -117,7 +117,7 @@ Enabling this on `web` disables nginx access logs by default, keeping request-lo
 
 Pass an object to change the defaults:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     loadBalancer: {
@@ -143,7 +143,7 @@ The bucket is removed with the stage, logs included, like the buckets SST create
 
 Pass `bucket` to deliver the logs to a bucket you already have, for example one bucket for the logs of `web` and `reverb`:
 
-```js
+```ts
 const accountId = aws.getCallerIdentityOutput().accountId;
 
 const logs = new sst.aws.Bucket('LoadBalancerLogs', {
@@ -186,7 +186,7 @@ The load balancer drops HTTP headers whose name has anything other than letters,
 
 If a client of yours depends on such a header, turn this off with a transform:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     advanced: {
@@ -204,7 +204,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 The options cover the common cases. For anything else, use `advanced.transform`. When both touch the same resource, the defaults and options are applied first and your transform runs after them, so it has the last word:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     loadBalancer: {
@@ -225,7 +225,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 `loadBalancer` tunes the load balancer SST Laravel sets up for you. To define the load balancer yourself (its listeners, domain, or health checks), use `advanced.loadBalancer`, which takes the [SST load balancer config](https://sst.dev/docs/component/aws/service/#loadbalancer). Both work together:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     loadBalancer: {
@@ -244,7 +244,7 @@ The defaults and options follow the listeners of your config: port 8443 is the o
 
 When the whole `advanced.loadBalancer` is a Pulumi `Output`, SST Laravel can't read its ports before the deploy. It then leaves the rule SST creates (every port open) in place, and `ingressCidrs` uses ports 80 and 443. Set the ports yourself in that case:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   web: {
     loadBalancer: {

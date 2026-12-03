@@ -4,7 +4,7 @@ In SST, you can [link resources](https://sst.dev/docs/linking). If you link reso
 
 In the example configuration below, SST Laravel will automatically inject environment variables for the database, cache and filesystem.
 
-```js
+```ts
 const database = new sst.aws.Postgres('MyDatabase', { vpc });
 const redis = new sst.aws.Redis("MyRedis", { vpc });
 const bucket = new sst.aws.Bucket("MyBucket");
@@ -66,7 +66,7 @@ const database = new sst.Linkable('Database', {
 
 Use this link in the same `LaravelService` configuration. `database` is the logical Postgres database name, usually `postgres`; it is not the project name in the PlanetScale dashboard. The available provider resource names depend on your provider version.
 
-Both engines inject `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD`. The engine sets the following defaults:
+Both engines inject `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` for PHP apps (for [Laravel Rust](rust.md#linked-resources) and [Laravel Go](go.md#linked-resources), PlanetScale injects `DATABASE_URL` with verified TLS query parameters instead). The PHP defaults are:
 
 | Engine | `DB_CONNECTION` | `DB_PORT` | TLS variables |
 | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ This also works with `config.environment.secrets` (`RemoteEnvVault`). Set `confi
 
 If you need to customize the environment variable names for your resources, you can provide an object with the resource and a callback function in the `link` array:
 
-```js
+```ts
 const app = new LaravelService('MyLaravelApp', {
   link: [
     email,
@@ -115,7 +115,7 @@ The callback function receives the resource as a parameter and should return an 
 
 If you don't want SST Laravel to auto-inject environment variables, you can disable it with the following option:
 
-```js
+```ts
 config: {
   environment: {
     autoInject: false,

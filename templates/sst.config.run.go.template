@@ -32,9 +32,8 @@
       config: {
         environment: {
           // First deploy: copy `.env.example` to `.env.<stage>`
-          // (e.g. `.env.dev`), set APP_KEY (`laravel key:generate --show`,
-          // or `go run . key:generate --show`), APP_ENV=production, and
-          // APP_DEBUG=false, and deploy.
+          // (e.g. `.env.dev`), set APP_KEY (`go run . key:generate --show`),
+          // APP_ENV=production, and APP_DEBUG=false, and deploy.
           file: `.env.${$app.stage}`,
 
           // Teams / CI alternative: store the file in AWS Secrets Manager.
