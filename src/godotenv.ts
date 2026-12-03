@@ -154,28 +154,28 @@ function locateKeyName(src: string): [string, string] {
       break;
     }
 
-    if (char !== '_' && !isKeyChar(char)) {
-      throw new Error(`unexpected character ${JSON.stringify(char)} in variable name near ${JSON.stringify(src)}`);
-    }
-
     // godotenv reads the name a byte at a time, each byte as the Latin-1
     // character of its value: a character beyond ASCII passes only when
     // each of its UTF-8 bytes is a letter, a digit, or a space there.
+    // The error names the character, never the rest of the line, which may
+    // hold a secret.
     if (char.codePointAt(0)! > 0x7f) {
       for (const byte of new TextEncoder().encode(char)) {
         const latin1 = String.fromCharCode(byte);
 
         if (!isSpace(latin1) && !isKeyChar(latin1)) {
-          throw new Error(`unexpected character ${JSON.stringify(latin1)} in variable name near ${JSON.stringify(src)}`);
+          throw syntaxError(`unexpected character in a variable name`, src);
         }
       }
+    } else if (char !== '_' && !isKeyChar(char)) {
+      throw syntaxError(`unexpected character ${JSON.stringify(char)} in a variable name`, src);
     }
 
     index += char.length;
   }
 
   if (src.length === 0) {
-    throw new Error('zero length string');
+    throw syntaxError('zero length string', src);
   }
 
   return [trimEndWith(key, isUnicodeSpace), trimStartWith(src.slice(offset), isSpace)];
@@ -229,38 +229,61 @@ function extractValue(src: string, vars: Record<string, string>): [string, strin
     return [value, src.slice(i + 1)];
   }
 
-  const lineEnd = src.indexOf('\n');
-
-  throw new Error(`unterminated quoted value ${src.slice(0, lineEnd === -1 ? src.length : lineEnd)}`);
+  throw syntaxError('a quoted value is never closed', src);
 }
 
 /**
- * The variables of an env file, as `godotenv.Read` reads them. Throws an
- * error with godotenv's message when it can't read the file, which Laravel
- * Go then refuses to start with.
+ * An error at `rest`, the part of the file from where it can't be read.
+ * `parseGodotenvFile` turns `rest` into a line number: the message never
+ * quotes the file, whose values may be secrets that the CLI and the deploy
+ * would print. A plain function, not a class, for Pulumi's serialization.
+ */
+function syntaxError(message: string, rest: string): Error & { rest: string } {
+  return Object.assign(new Error(message), { rest });
+}
+
+/**
+ * The variables of an env file, as `godotenv.Read` reads them. Throws when
+ * godotenv can't read the file, which Laravel Go then refuses to start
+ * with: the error says what's wrong and on which line, never what the line
+ * holds, as godotenv's own message does.
  */
 export function parseGodotenvFile(content: string): Record<string, string> {
   // Without a prototype, so any variable name is kept, `__proto__` included.
   const out: Record<string, string> = Object.create(null);
-  let src: string | undefined = content.replace(/\r\n/g, '\n');
+  const normalized = content.replace(/\r\n/g, '\n');
+  let src: string | undefined = normalized;
 
-  for (;;) {
-    src = statementStart(src);
+  try {
+    for (;;) {
+      src = statementStart(src);
 
-    if (src === undefined) {
-      break;
+      if (src === undefined) {
+        break;
+      }
+
+      const [key, rest] = locateKeyName(src);
+      const [value, left] = extractValue(rest, out);
+
+      out[key] = value;
+
+      if (left === undefined) {
+        break;
+      }
+
+      src = left;
+    }
+  } catch (error) {
+    const rest = (error as { rest?: unknown }).rest;
+
+    if (typeof rest !== 'string') {
+      throw error;
     }
 
-    const [key, rest] = locateKeyName(src);
-    const [value, left] = extractValue(rest, out);
+    // `rest` is the end of the file, so the lines before it are the ones it doesn't have.
+    const line = normalized.slice(0, normalized.length - rest.length).split('\n').length;
 
-    out[key] = value;
-
-    if (left === undefined) {
-      break;
-    }
-
-    src = left;
+    throw new Error(`${(error as Error).message}, on line ${line}`);
   }
 
   return out;
@@ -272,9 +295,15 @@ export function parseGodotenvFile(content: string): Record<string, string> {
  * godotenv fills in `${VAR}` from the file only, so unlike them, the
  * process's variables (`_environment`) change nothing here: Laravel Go sets
  * them over the file's, as ECS does with the containers' own.
+ *
+ * Without the variable godotenv names `""`, which a last line without `=`
+ * gives: ECS and the container's `.env` can't hold a variable without a name.
  */
 export function loadGodotenvFile(content: string, _environment: Record<string, string> = {}): Record<string, string> {
-  return parseGodotenvFile(content);
+  const variables = parseGodotenvFile(content);
+  delete variables[''];
+
+  return variables;
 }
 
 const UNQUOTED = /^[A-Za-z0-9_.,:/@%+=-]*$/;

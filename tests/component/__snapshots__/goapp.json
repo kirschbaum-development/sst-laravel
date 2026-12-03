@@ -1067,7 +1067,7 @@
     "inputs": {
       "autoInject": true,
       "envFilePath": "<root>/pkg/@kirschbaum-development/laravel/GoApp/deploy/.env",
-      "fingerprint": "9fa5823f2db03052de0b6c9c53281c5b3931ba385b68210a41253c7541e1c4aa",
+      "fingerprint": "eb06f9d3f9e51c82a2d9e5ef5cb719384a9e1ec35a5a8d566898a0fbfca08b0a",
       "linkedEnvironment": {
         "secret": {
           "DATABASE_URL": "mysql://app:p%40ss%23word%2F1@db.example.com:3306/app?tls=true"

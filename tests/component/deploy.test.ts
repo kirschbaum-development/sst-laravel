@@ -333,7 +333,9 @@ beforeAll(async () => {
     // A Laravel Go app without a domain: a PlanetScale MySQL database, an env
     // file with the localhost APP_URL of a new app, and a worker that runs
     // the queue worker and the scheduler.
-    fs.writeFileSync(path.join(ROOT, '.env.go'), 'APP_KEY=base64:test\nAPP_URL=http://localhost:8000\nVITE_FROM_FILE=file\n');
+    // With a PHP habit (DB_CONNECTION=pgsql) and an image variable in the
+    // YAML style only godotenv reads.
+    fs.writeFileSync(path.join(ROOT, '.env.go'), 'APP_KEY=base64:test\nAPP_URL=http://localhost:8000\nVITE_FROM_FILE=file\nDB_CONNECTION=pgsql\nSERVER_PORT: 9000\n');
     goApp = new LaravelService('GoApp', {
       type: 'go',
       vpc,
@@ -740,6 +742,13 @@ describe('Laravel Go', () => {
       const { context, dockerfile, buildArgs, target, platforms } = find('docker-build:index:Image', name).inputs;
       expect(await checkImageInputs({ context, dockerfile, buildArgs, target, platforms, push: false })).toEqual([]);
     }
+  });
+
+  it('warns about DB_CONNECTION and the image variables of the env file, read as Laravel Go reads it', () => {
+    const messages: string[] = goApp.messages;
+
+    expect(messages.some((message) => message.includes('DB_CONNECTION="pgsql"') && message.includes('cfg.Database.Connections'))).toBe(true);
+    expect(messages.some((message) => message.includes('The environment sets SERVER_PORT'))).toBe(true);
   });
 
   it('lists the Laravel Go services for deploy verification', async () => {

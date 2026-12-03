@@ -209,7 +209,7 @@ For a PHP app, `init` generates a minimal config: one `LaravelService`, web only
 
 ### Set up the environment
 
-Every option starts from a stage file. Create `.env.dev` from `.env.example` when it does not exist (not from the local `.env`: its database settings and keys are meant for this machine). Generate an application key with `php artisan key:generate --env=dev` (for Laravel Rust, see [Laravel Rust apps](#laravel-rust-apps-experimental)). Then:
+Every option starts from a stage file. Create `.env.dev` from `.env.example` when it does not exist (not from the local `.env`: its database settings and keys are meant for this machine). Generate an application key with `php artisan key:generate --env=dev` (for Laravel Rust or Go, which have no `artisan`, see [Laravel Rust apps](#laravel-rust-apps-experimental) and [Laravel Go apps](#laravel-go-apps-experimental)). Then:
 
 - set `APP_ENV=production` and `APP_DEBUG=false` for any public endpoint;
 - set `LOG_CHANNEL=stderr`;

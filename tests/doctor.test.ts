@@ -7,8 +7,10 @@ import {
   envValue,
   goAppChecks,
   goDatabaseDriverCheck,
+  goDbConnectionCheck,
   goHealthRouteCheck,
   goVersionCheck,
+  readGoEnvValues,
   isGitIgnored,
   rustAppChecks,
   rustAppUrlCheck,
@@ -116,15 +118,40 @@ describe('Laravel Go checks', () => {
 
   it('asks for the driver of the database sst.config.ts creates', () => {
     expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Postgres("DB", { vpc })')?.status).toBe('ok');
-    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Mysql("DB", { vpc })')).toMatchObject({ status: 'fix', detail: expect.stringContaining('mysql.Driver') });
+    // Only a warning: the database may not be this app's.
+    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Mysql("DB", { vpc })')).toMatchObject({ status: 'warn', detail: expect.stringContaining('mysql.Driver') });
     expect(goDatabaseDriverCheck(bootstrap(), '// new sst.aws.Mysql("DB", { vpc })')).toBeNull();
+    // The driver's package, imported under another name.
+    expect(goDatabaseDriverCheck(`import mydb "go.laravel.com/db/mysql"\n${bootstrap().replace('postgres.Driver', 'mydb.Driver')}`, 'new sst.aws.Mysql("DB", { vpc })')?.status).toBe('ok');
   });
 
-  it("checks that the image's Go is new enough for go.mod", () => {
+  it('flags a DB_CONNECTION that names none of the app\'s connections, and fails on a PHP driver name', () => {
+    const withConnection = `${bootstrap()}\ncfg.Database.Connections = map[string]config.Connection{"reporting": {URL: "x"}}`;
+
+    expect(goDbConnectionCheck(null, bootstrap(), '.env.dev')).toBeNull();
+    expect(goDbConnectionCheck('reporting', withConnection, '.env.dev')).toBeNull();
+    expect(goDbConnectionCheck('pgsql', bootstrap(), '.env.dev')).toMatchObject({ status: 'fix', label: 'DB_CONNECTION (.env.dev)' });
+    expect(goDbConnectionCheck('reports', bootstrap(), '.env.dev')?.status).toBe('warn');
+  });
+
+  it("checks the image's Go against go.mod's go line, the toolchain line being only a suggestion", () => {
     expect(goVersionCheck('module app\n\ngo 1.27\n', '').status).toBe('ok');
     expect(goVersionCheck('module app\n\ngo 1.28.1\n', '')).toMatchObject({ status: 'fix', detail: expect.stringContaining('config.go.version: "1.28"') });
     expect(goVersionCheck('module app\n\ngo 1.28.1\n', 'config: { go: { version: "1.28" } }').status).toBe('ok');
-    expect(goVersionCheck('module app\n\ngo 1.27\ntoolchain go1.29.0\n', '').status).toBe('fix');
+    expect(goVersionCheck('module app\n\ngo 1.27\ntoolchain go1.29.0\n', '').status).toBe('ok');
+    // A pinned patch release is compared in full.
+    expect(goVersionCheck('module app\n\ngo 1.27.4\n', 'config: { go: { version: "1.27.1" } }').status).toBe('fix');
+    expect(goVersionCheck('module app\n\ngo 1.27.4\n', 'config: { go: { version: "1.27.4" } }').status).toBe('ok');
+  });
+
+  it('reads the env file as Laravel Go does, and names the line it cannot read without its content', () => {
+    expect(readGoEnvValues('APP_KEY=${UNSET}\nexport APP_URL=https://a.example.com\nA=1\nA=2', '.env.dev').values)
+      .toMatchObject({ APP_KEY: '', APP_URL: 'https://a.example.com', A: '2' });
+
+    const { problem } = readGoEnvValues('A=1\nAPP_KEY="sentinel-secret', '.env.dev');
+    expect(problem).toMatchObject({ status: 'fix', label: 'Env file (.env.dev)' });
+    expect(problem!.detail).toContain('on line 2');
+    expect(problem!.detail).not.toContain('sentinel-secret');
   });
 
   it('asks for go.sum, and for a .dockerignore that leaves out a local binary', () => {

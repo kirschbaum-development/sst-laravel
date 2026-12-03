@@ -10,6 +10,11 @@ import { toDotenvyFileContent } from '../../src/dotenvy.js';
 import { toGodotenvFileContent, toGodotenvValue } from '../../src/godotenv.js';
 import { resolveRuntimeOption } from '../utils/project.js';
 
+/** The variables whose values Laravel Go can't read back from a `.env` file, by name. */
+export function findUnwritableGoValues(variables: Record<string, string>): string[] {
+  return Object.keys(variables).filter((key) => toGodotenvValue(variables[key]) === undefined);
+}
+
 export const envPullCommand = new Command('env:pull')
   .description('Pull environment variables from AWS Secrets Manager')
   .option('-s, --stage <stage>', 'SST stage name')
@@ -112,20 +117,21 @@ export const envPullCommand = new Command('env:pull')
       // Written so the app reads back exactly these values: Laravel Rust
       // and Laravel Go read .env files with other rules than Laravel.
       const runtime = resolveRuntimeOption(options.runtime, process.cwd());
+
+      // A file without them would delete them from the vault on the next
+      // env:push, so nothing is written.
+      const unwritable = runtime === 'go' ? findUnwritableGoValues(secrets) : [];
+      if (unwritable.length > 0) {
+        console.error(`Error: ${unwritable.join(', ')} can't be written so Laravel Go reads ${unwritable.length === 1 ? 'its value' : 'their values'} back (a value that ends with " or \\ and has both a ' and a line break). ${outputFile} is unchanged. Pull with --runtime php to get every value in a file env:push reads back exactly, or change ${unwritable.length === 1 ? 'that value' : 'those values'} in the vault.`);
+        process.exit(1);
+      }
+
       const envContent = runtime === 'rust'
         ? toDotenvyFileContent(secrets)
         : runtime === 'go'
           ? toGodotenvFileContent(secrets)
           : toEnvFileContent(secrets);
       fs.writeFileSync(outputPath, envContent + '\n');
-
-      if (runtime === 'go') {
-        const leftOut = Object.keys(secrets).filter((key) => toGodotenvValue(secrets[key]) === undefined);
-
-        if (leftOut.length > 0) {
-          console.warn(`Warning: ${leftOut.join(', ')} ${leftOut.length === 1 ? 'is' : 'are'} left out of ${outputFile}: Laravel Go can't read ${leftOut.length === 1 ? 'its value' : 'their values'} back from a .env file (a value that ends with " or \\ and has a ' or a line break).`);
-        }
-      }
 
       console.log(`Successfully pulled ${Object.keys(secrets).length} variables to ${outputFile}`);
     } catch (error) {

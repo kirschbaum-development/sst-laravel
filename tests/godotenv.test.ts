@@ -31,10 +31,28 @@ describe('parseGodotenvFile', () => {
     expect(parse('A=1\r\nB=2\r\n')).toEqual({ A: '1', B: '2' });
   });
 
-  it("throws godotenv's errors, which Laravel Go refuses to start with", () => {
-    expect(() => parse('A="unterminated')).toThrow('unterminated quoted value "unterminated');
-    expect(() => parse('A-B=1')).toThrow('unexpected character "-" in variable name');
-    expect(() => parse('É=1')).toThrow('unexpected character');
+  it('throws where godotenv does, which Laravel Go refuses to start with, with the line and never its content', () => {
+    const secret = 'sentinel-secret-value';
+    const errorOf = (content: string) => {
+      try {
+        parse(content);
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return undefined;
+    };
+
+    expect(errorOf(`A=1\nPASSWORD="${secret}\nAPP_KEY=${secret}`)).toBe('a quoted value is never closed, on line 2');
+    expect(errorOf(`bad-key=${secret}\nAPP_KEY=${secret}`)).toBe('unexpected character "-" in a variable name, on line 1');
+    expect(errorOf(`A=1\n\n  É${secret}=1`)).toBe('unexpected character in a variable name, on line 3');
+    expect(errorOf('A=1\r\nB="x\r\n')).toBe('a quoted value is never closed, on line 2');
+    // godotenv checks a name a byte at a time: U+2AAA is three Latin-1 letters.
+    expect(errorOf('A⪪=1')).toBeUndefined();
+  });
+
+  it('leaves a variable without a name, of a last line without =, out of what the containers get', () => {
+    expect(parse('A=1\nFOO')).toEqual({ A: '1', '': 'FOO' });
+    expect({ ...loadGodotenvFile('A=1\nFOO') }).toEqual({ A: '1' });
   });
 
   it("ignores the process's variables: Laravel Go sets them over the file's", () => {

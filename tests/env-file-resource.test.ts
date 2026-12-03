@@ -584,8 +584,8 @@ describe('the env file of a Laravel Rust app', () => {
   });
 
   it("fails the deploy on a file Laravel Go can't read", async () => {
-    await expect(envFileProvider.create!(rustInputs('DB_PASSWORD="unterminated', { runtime: 'go' })))
-      .rejects.toThrow(/^Laravel Go can't read the environment file: unterminated quoted value/);
+    await expect(envFileProvider.create!(rustInputs('APP_KEY=x\nDB_PASSWORD="sentinel-secret', { runtime: 'go' })))
+      .rejects.toThrow(/^Laravel Go can't read the environment file: a quoted value is never closed, on line 2\.$/);
   });
 
   it('writes a file Laravel Go reads back exactly without storage, under sst dev', async () => {

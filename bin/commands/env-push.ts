@@ -7,7 +7,7 @@ import { findSstConfig, extractSstProjectName, extractVaultPathOptions, resolveV
 import { pushSecrets, getSecretInfo, needsChunking, listAvailableStages } from '../../src/secrets-manager.js';
 import { parseEnvFile } from '../../src/dotenv.js';
 import { loadDotenvyFile } from '../../src/dotenvy.js';
-import { parseGodotenvFile } from '../../src/godotenv.js';
+import { loadGodotenvFile } from '../../src/godotenv.js';
 import { resolveRuntimeOption } from '../utils/project.js';
 
 export const envPushCommand = new Command('env:push')
@@ -148,7 +148,7 @@ export function readVariables(content: string, runtime: 'php' | 'rust' | 'go'): 
   }
 
   const written = parseEnvFile(content);
-  const vars = runtime === 'go' ? { ...parseGodotenvFile(content) } : loadDotenvyFile(content, {});
+  const vars = runtime === 'go' ? { ...loadGodotenvFile(content) } : loadDotenvyFile(content, {});
 
   return {
     vars,

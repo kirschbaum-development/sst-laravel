@@ -6,6 +6,7 @@ import { activeProfile, configuredRegion } from '../utils/aws.js';
 import { detectRuntime, isGenericAppName, localPhpVersion, stripComments } from '../utils/project.js';
 import { ignoresCargoTarget } from '../../src/docker-ignore.js';
 import { classifyAppUrl } from '../../src/app-url.js';
+import { loadGodotenvFile } from '../../src/godotenv.js';
 import {
   extractEnvironmentFile,
   extractSecretsConfig,
@@ -108,7 +109,12 @@ function newestMtime(dir: string, budget = { files: 5000 }): number {
  * token.
  */
 export function rustAppUrlCheck(content: string, source: string, framework = 'Laravel Rust'): CheckResult | null {
-  const status = classifyAppUrl(envValue(content, 'APP_URL') ?? undefined);
+  return appUrlValueCheck(envValue(content, 'APP_URL'), source, framework);
+}
+
+/** `rustAppUrlCheck` for a value already read from the env file. */
+export function appUrlValueCheck(appUrl: string | null, source: string, framework: string): CheckResult | null {
+  const status = classifyAppUrl(appUrl ?? undefined);
 
   if (status === 'usable') {
     return null;
@@ -119,6 +125,38 @@ export function rustAppUrlCheck(content: string, source: string, framework = 'La
     status: 'warn',
     detail: `${{ missing: 'not set', loopback: 'a local address', invalid: 'not an http(s) URL' }[status]} — ${framework} answers 400 to requests for any other host than APP_URL's; the deploy gives the containers the web URL instead, so it can stay until the app has its own domain; then set it to that URL`,
   };
+}
+
+/**
+ * A Laravel Go app's env file as the app reads it, or the problem that
+ * stops it, which says where and never what the file holds.
+ */
+export function readGoEnvValues(content: string, source: string): { values?: Record<string, string>; problem?: CheckResult } {
+  try {
+    return { values: loadGodotenvFile(content) };
+  } catch (error) {
+    return {
+      problem: {
+        label: `Env file (${source})`,
+        status: 'fix',
+        detail: `Laravel Go can't read it: ${(error as Error).message} — the deploy fails, and so would the app`,
+      },
+    };
+  }
+}
+
+/** The Go files of the app's bootstrap package, where its options are. */
+function goBootstrapSource(cwd: string): string {
+  const dir = path.join(cwd, 'bootstrap');
+
+  try {
+    return fs.readdirSync(dir)
+      .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
+      .map((name) => fs.readFileSync(path.join(dir, name), 'utf-8'))
+      .join('\n');
+  } catch {
+    return '';
+  }
 }
 
 /** The path sst.config.ts health-checks the web service at: `/up`, or `healthCheck: { path }`. */
@@ -154,13 +192,15 @@ export function goHealthRouteCheck(bootstrapApp: string, sstConfig: string): Che
 }
 
 /**
- * Whether bootstrap/app.go lists the driver of each database sst.config.ts
- * creates: Laravel Go compiles only the drivers in `Drivers`, and a new app
- * lists only PostgreSQL's, so a MySQL database needs `mysql.Driver`.
+ * Whether the app's bootstrap package has the driver of each database
+ * sst.config.ts creates: Laravel Go compiles only the drivers in `Drivers`,
+ * and a new app lists only PostgreSQL's, so a MySQL database needs
+ * `mysql.Driver`. The driver's package import counts too, under any alias.
+ * Only a warning: the database may not be linked to this app.
  */
-export function goDatabaseDriverCheck(bootstrapApp: string, sstConfig: string): CheckResult | null {
+export function goDatabaseDriverCheck(bootstrapSource: string, sstConfig: string): CheckResult | null {
   const config = stripComments(sstConfig);
-  const app = stripGoComments(bootstrapApp);
+  const app = stripGoComments(bootstrapSource);
   const needed = [
     ...(/new\s+sst\.aws\.Postgres\s*\(|engine\s*:\s*["']postgres/.test(config) ? ['postgres'] : []),
     ...(/new\s+sst\.aws\.Mysql\s*\(|engine\s*:\s*["']mysql/.test(config) ? ['mysql'] : []),
@@ -170,41 +210,66 @@ export function goDatabaseDriverCheck(bootstrapApp: string, sstConfig: string): 
     return null;
   }
 
-  const missing = needed.filter((driver) => !new RegExp(`\\b${driver}\\.Driver\\b`).test(app));
+  const listed = (driver: string) => new RegExp(`\\b${driver}\\.Driver\\b|"go\\.laravel\\.com/db/${driver}"`).test(app);
+  const missing = needed.filter((driver) => !listed(driver));
 
   return missing.length === 0
-    ? { label: 'Database driver', status: 'ok', detail: `bootstrap/app.go lists ${needed.map((driver) => `${driver}.Driver`).join(' and ')}` }
+    ? { label: 'Database driver', status: 'ok', detail: `bootstrap/ has the ${needed.map((driver) => `${driver}.Driver`).join(' and ')} the database needs` }
     : {
         label: 'Database driver',
-        status: 'fix',
-        detail: `sst.config.ts creates a ${missing.map((driver) => (driver === 'mysql' ? 'MySQL' : 'PostgreSQL')).join(' and a ')} database, but bootstrap/app.go doesn't list ${missing.map((driver) => `${driver}.Driver`).join(' or ')} in Drivers — add it (import go.laravel.com/db/${missing[0]}) and run \`go mod tidy\`, or the app stops when it starts`,
+        status: 'warn',
+        detail: `sst.config.ts creates a ${missing.map((driver) => (driver === 'mysql' ? 'MySQL' : 'PostgreSQL')).join(' and a ')} database, but bootstrap/ doesn't import go.laravel.com/db/${missing[0]} — if the app uses it, add ${missing.map((driver) => `${driver}.Driver`).join(' or ')} to Drivers and run \`go mod tidy\`, or the app stops when it starts`,
       };
 }
 
-/** `major.minor` of a Go version (`1.27`, `1.27.4`, `go1.27rc1`). */
-function goMinor(version: string): [number, number] | null {
-  const match = version.match(/(\d+)\.(\d+)/);
-  return match ? [Number(match[1]), Number(match[2])] : null;
+/**
+ * In Laravel Go, `DB_CONNECTION` makes one of the connections the app adds
+ * to `cfg.Database.Connections` the default; the app stops when it names
+ * another. A name the bootstrap package quotes may be one of them, so it is
+ * fine; a PHP driver name (`pgsql`) is almost surely a habit, so it fails.
+ */
+export function goDbConnectionCheck(dbConnection: string | null, bootstrapSource: string, source: string): CheckResult | null {
+  if (!dbConnection || stripGoComments(bootstrapSource).includes(JSON.stringify(dbConnection))) {
+    return null;
+  }
+
+  const phpDriver = ['pgsql', 'mysql', 'mariadb', 'sqlite', 'sqlsrv'].includes(dbConnection);
+
+  return {
+    label: `DB_CONNECTION (${source})`,
+    status: phpDriver ? 'fix' : 'warn',
+    detail: `set to "${dbConnection}", which bootstrap/ doesn't name — in Laravel Go it names one of the connections the app adds to cfg.Database.Connections, and the app stops when it names another; remove it unless it names one of yours (DATABASE_URL is the default connection)`,
+  };
+}
+
+/** A Go version's numbers (`1.27` → [1, 27], `1.27.4` → [1, 27, 4], `go1.27rc1` → [1, 27]). */
+function goVersionParts(version: string): number[] | null {
+  const match = version.match(/^(?:go)?(\d+)\.(\d+)(?:\.(\d+))?/);
+  return match ? match.slice(1).filter((part) => part !== undefined).map(Number) : null;
 }
 
 /**
  * Whether the image's Go (`config.go.version`, 1.27 by default) is at least
- * the `go` (or `toolchain`) version go.mod asks for: the image builds with
- * its own Go (GOTOOLCHAIN=local).
+ * the `go` version go.mod asks for: the image builds with its own Go
+ * (GOTOOLCHAIN=local). go.mod's `toolchain` line is only a suggestion, which
+ * that ignores. An image tag without a patch (`1.27`) is the newest 1.27.x;
+ * one with a patch (`1.27.1`) is that release.
  */
 export function goVersionCheck(goMod: string, sstConfig: string, defaultVersion = '1.27'): CheckResult {
-  const lines = goMod.replace(/\/\/[^\n]*/g, '');
-  const required = lines.match(/^toolchain\s+go(\S+)/m)?.[1] ?? lines.match(/^go\s+(\S+)/m)?.[1];
+  const required = goMod.replace(/\/\/[^\n]*/g, '').match(/^go\s+(\S+)/m)?.[1];
   const configured = stripComments(sstConfig).match(/\bgo\s*:\s*\{[^}]*\bversion\s*:\s*["']([^"']+)["']/)?.[1];
   const image = configured ?? defaultVersion;
-  const need = required ? goMinor(required) : null;
-  const have = goMinor(image);
+  const need = required ? goVersionParts(required) : null;
+  const have = goVersionParts(image);
 
   if (!need || !have) {
     return { label: 'Go version', status: 'ok', detail: `the image builds with Go ${image}` };
   }
 
-  const enough = have[0] > need[0] || (have[0] === need[0] && have[1] >= need[1]);
+  // A floating tag has every patch of its minor version.
+  const compared = have.length === 2 ? need.slice(0, 2) : need;
+  const difference = [0, 1, 2].map((i) => (have[i] ?? 0) - (compared[i] ?? 0)).find((delta) => delta !== 0) ?? 0;
+  const enough = difference >= 0;
 
   return enough
     ? { label: 'Go version', status: 'ok', detail: `go.mod needs Go ${required}; the image builds with ${image}` }
@@ -522,17 +587,26 @@ export const doctorCommand = new Command('doctor')
       });
     }
 
+    // A Laravel Go app's values as the app gets them (godotenv: the last
+    // value wins, `${VAR}` filled in, `export` and `KEY: value` read).
+    const goValues = go && driverContent !== null ? readGoEnvValues(driverContent, driverSource) : null;
+    if (goValues?.problem) {
+      results.push(goValues.problem);
+    }
+    const value = (key: string): string | null =>
+      goValues?.values ? (goValues.values[key] || null) : driverContent !== null ? envValue(driverContent, key) : null;
+
     if (driverContent) {
       // Laravel Go picks the database by DATABASE_URL's scheme; never show the URL.
-      const goDatabase = envValue(driverContent, 'DATABASE_URL')?.match(/^([a-z][a-z0-9+.-]*):/i)?.[1].toLowerCase();
+      const goDatabase = value('DATABASE_URL')?.match(/^([a-z][a-z0-9+.-]*):/i)?.[1].toLowerCase();
       const db = go
         ? (goDatabase ?? 'not set (a linked database sets DATABASE_URL)')
-        : envValue(driverContent, 'DB_CONNECTION') ?? (rust ? 'not set (a linked database sets it)' : 'not set');
+        : value('DB_CONNECTION') ?? (rust ? 'not set (a linked database sets it)' : 'not set');
       const drivers = [
         `database: ${db}`,
-        `cache: ${envValue(driverContent, 'CACHE_STORE') ?? 'not set'}`,
-        `session: ${envValue(driverContent, 'SESSION_DRIVER') ?? 'not set'}`,
-        `queue: ${envValue(driverContent, 'QUEUE_CONNECTION') ?? 'not set'}`,
+        `cache: ${value('CACHE_STORE') ?? 'not set'}`,
+        `session: ${value('SESSION_DRIVER') ?? 'not set'}`,
+        `queue: ${value('QUEUE_CONNECTION') ?? 'not set'}`,
       ].join(', ');
 
       if (db === 'sqlite') {
@@ -550,7 +624,7 @@ export const doctorCommand = new Command('doctor')
       }
 
       if (stageFileExists) {
-        const debug = envValue(driverContent, 'APP_DEBUG');
+        const debug = value('APP_DEBUG');
         if (debug === 'true') {
           results.push({
             label: `APP_DEBUG (${driverSource})`,
@@ -559,7 +633,7 @@ export const doctorCommand = new Command('doctor')
           });
         }
 
-        if (!envValue(driverContent, 'APP_KEY')) {
+        if (!value('APP_KEY')) {
           results.push({
             label: `APP_KEY (${driverSource})`,
             status: 'fix',
@@ -571,18 +645,12 @@ export const doctorCommand = new Command('doctor')
           });
         }
 
-        // In Laravel Go, DB_CONNECTION names one of the app's own
-        // connections: `pgsql` or `mysql` from a PHP habit stops it.
-        const dbConnection = go ? envValue(driverContent, 'DB_CONNECTION') : null;
-        if (dbConnection) {
-          results.push({
-            label: `DB_CONNECTION (${driverSource})`,
-            status: 'fix',
-            detail: `set to "${dbConnection}" — in Laravel Go it names one of the connections bootstrap/app.go adds to cfg.Database.Connections, and the app stops when it names another; remove it unless it names one of yours (DATABASE_URL is the default connection)`,
-          });
+        const dbConnectionCheck = go ? goDbConnectionCheck(value('DB_CONNECTION'), goBootstrapSource(cwd), driverSource) : null;
+        if (dbConnectionCheck) {
+          results.push(dbConnectionCheck);
         }
 
-        const appUrlCheck = binary ? rustAppUrlCheck(driverContent, driverSource, go ? 'Laravel Go' : 'Laravel Rust') : null;
+        const appUrlCheck = binary ? appUrlValueCheck(value('APP_URL'), driverSource, go ? 'Laravel Go' : 'Laravel Rust') : null;
         if (appUrlCheck) {
           results.push(appUrlCheck);
         }
@@ -610,7 +678,7 @@ export const doctorCommand = new Command('doctor')
     if (bootstrapAppGo !== null) {
       results.push(goHealthRouteCheck(bootstrapAppGo, sstConfig));
 
-      const driverCheck = goDatabaseDriverCheck(bootstrapAppGo, sstConfig);
+      const driverCheck = goDatabaseDriverCheck(goBootstrapSource(cwd), sstConfig);
       if (driverCheck) {
         results.push(driverCheck);
       }

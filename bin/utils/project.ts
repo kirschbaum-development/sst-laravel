@@ -66,10 +66,40 @@ export const projectFrameworkName = (runtime: ProjectRuntime): string =>
   runtime === 'rust' ? 'Laravel Rust' : runtime === 'go' ? 'Laravel Go' : 'Laravel';
 
 /**
- * A requirement of `go.laravel.com` in go.mod: on its own `require` line, or
- * in a `require ( ... )` block.
+ * Whether go.mod requires `go.laravel.com`: on a `require` line, or in a
+ * `require ( ... )` block, as a bare or quoted module path. Not in a
+ * `replace`, `exclude`, or other block, and not in a comment.
  */
-const LARAVEL_GO_REQUIREMENT = /^\s*(?:require\s+)?go\.laravel\.com\s+v/m;
+export const requiresLaravelGo = (goMod: string): boolean => {
+  const module = /^(?:go\.laravel\.com|"go\.laravel\.com"|`go\.laravel\.com`)\s+v/;
+  let block: string | null = null;
+
+  for (const raw of goMod.split('\n')) {
+    const line = raw.replace(/\/\/.*$/, '').trim();
+
+    if (block !== null) {
+      if (line === ')') {
+        block = null;
+      } else if (block === 'require' && module.test(line)) {
+        return true;
+      }
+      continue;
+    }
+
+    const opening = line.match(/^(\w+)\s*\($/);
+    if (opening) {
+      block = opening[1];
+      continue;
+    }
+
+    const require = line.match(/^require\s+(.*)$/);
+    if (require && module.test(require[1])) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 /**
  * A dependency on `laravel-rust`, written any way Cargo allows: `laravel-rust
@@ -100,7 +130,7 @@ export const detectRuntime = (cwd: string): ProjectRuntime => {
     return 'rust';
   }
 
-  if (LARAVEL_GO_REQUIREMENT.test(stripGoModComments(read('go.mod')))) {
+  if (requiresLaravelGo(read('go.mod'))) {
     return 'go';
   }
 
@@ -108,9 +138,6 @@ export const detectRuntime = (cwd: string): ProjectRuntime => {
 
   return type === 'rust' || type === 'go' ? type : 'php';
 };
-
-/** go.mod without its `//` comments. */
-const stripGoModComments = (source: string): string => source.replace(/\/\/.*$/gm, '');
 
 /**
  * A config file without its comments, for a quick look at its options.

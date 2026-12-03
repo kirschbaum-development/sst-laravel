@@ -267,7 +267,7 @@ npx sst-laravel env:pull [options]
 - `-p, --path <path>` - Secrets Manager path (default: the `RemoteEnvVault` `path` in `sst.config.ts`, or `/{app}/{stage}/env`)
 - `-o, --output <file>` - Output file path (default: `.env.{stage}`)
 - `-f, --force` - Overwrite existing file without confirmation
-- `--runtime <runtime>` - `php`, `rust`, or `go`: write the file so Laravel, Laravel Rust, or Laravel Go reads back the same values (default: detected from the current folder). For Laravel Go, a value its `.env` reader can't read back is left out, with a warning.
+- `--runtime <runtime>` - `php`, `rust`, or `go`: write the file so Laravel, Laravel Rust, or Laravel Go reads back the same values (default: detected from the current folder). For Laravel Go, when a value can't be written so its `.env` reader reads it back (one that ends with `"` or `\` and has both a `'` and a line break), the command writes nothing, names the variables, and exits with an error: a file without them would delete them from the vault on the next `env:push`. Pull with `--runtime php` to get every value.
 
 **Example:**
 ```bash
