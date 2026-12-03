@@ -3,7 +3,20 @@ import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { envValue, isGitIgnored, rustAppChecks, rustAppUrlCheck, rustHealthRouteCheck, secretEnvFiles } from '../bin/commands/doctor';
+import {
+  envValue,
+  goAppChecks,
+  goDatabaseDriverCheck,
+  goDbConnectionCheck,
+  goHealthRouteCheck,
+  goVersionCheck,
+  readGoEnvValues,
+  isGitIgnored,
+  rustAppChecks,
+  rustAppUrlCheck,
+  rustHealthRouteCheck,
+  secretEnvFiles,
+} from '../bin/commands/doctor';
 
 const makeRepo = (gitignore: string, files: string[] = []): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-'));
@@ -82,6 +95,87 @@ describe('rustAppUrlCheck', () => {
   it('accepts a public URL, a localhost lookalike included', () => {
     expect(rustAppUrlCheck('APP_URL=https://localhost.example.com\n', '.env.dev')).toBeNull();
     expect(rustAppUrlCheck('APP_URL=https://app.example.com\n', '.env.dev')).toBeNull();
+  });
+});
+
+describe('Laravel Go checks', () => {
+  const bootstrap = (extra = '') => `func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{
+			Web:    routes.Web,
+			Health: "/up",
+		},
+		Drivers: []db.Driver{postgres.Driver},
+		${extra}
+	}
+}`;
+
+  it('checks the health route of bootstrap/app.go against the one the load balancer checks', () => {
+    expect(goHealthRouteCheck(bootstrap(), '').status).toBe('ok');
+    expect(goHealthRouteCheck(bootstrap().replace('"/up"', '"/healthz"'), '')).toMatchObject({ status: 'warn', detail: expect.stringContaining('path: "/healthz"') });
+    expect(goHealthRouteCheck('// Health: "/up"', '')).toMatchObject({ status: 'warn', detail: expect.stringContaining('no `Health: "/up"`') });
+  });
+
+  it('asks for the driver of the database sst.config.ts creates', () => {
+    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Postgres("DB", { vpc })')?.status).toBe('ok');
+    // Only a warning: the database may not be this app's.
+    expect(goDatabaseDriverCheck(bootstrap(), 'new sst.aws.Mysql("DB", { vpc })')).toMatchObject({ status: 'warn', detail: expect.stringContaining('mysql.Driver') });
+    expect(goDatabaseDriverCheck(bootstrap(), '// new sst.aws.Mysql("DB", { vpc })')).toBeNull();
+    // The driver's package, imported under another name.
+    expect(goDatabaseDriverCheck(`import mydb "go.laravel.com/db/mysql"\n${bootstrap().replace('postgres.Driver', 'mydb.Driver')}`, 'new sst.aws.Mysql("DB", { vpc })')?.status).toBe('ok');
+  });
+
+  it('flags a DB_CONNECTION that names none of the app\'s connections, and fails on a PHP driver name', () => {
+    const withConnection = `${bootstrap()}\ncfg.Database.Connections = map[string]config.Connection{"reporting": {URL: "x"}}`;
+
+    expect(goDbConnectionCheck(null, bootstrap(), '.env.dev')).toBeNull();
+    expect(goDbConnectionCheck('reporting', withConnection, '.env.dev')).toBeNull();
+    expect(goDbConnectionCheck('pgsql', bootstrap(), '.env.dev')).toMatchObject({ status: 'fix', label: 'DB_CONNECTION (.env.dev)' });
+    expect(goDbConnectionCheck('reports', bootstrap(), '.env.dev')?.status).toBe('warn');
+  });
+
+  it("checks the image's Go against go.mod's go line, the toolchain line being only a suggestion", () => {
+    expect(goVersionCheck('module app\n\ngo 1.27\n', '').status).toBe('ok');
+    expect(goVersionCheck('module app\n\ngo 1.28.1\n', '')).toMatchObject({ status: 'fix', detail: expect.stringContaining('config.go.version: "1.28"') });
+    expect(goVersionCheck('module app\n\ngo 1.28.1\n', 'config: { go: { version: "1.28" } }').status).toBe('ok');
+    expect(goVersionCheck('module app\n\ngo 1.27\ntoolchain go1.29.0\n', '').status).toBe('ok');
+    // A pinned patch release is compared in full.
+    expect(goVersionCheck('module app\n\ngo 1.27.4\n', 'config: { go: { version: "1.27.1" } }').status).toBe('fix');
+    expect(goVersionCheck('module app\n\ngo 1.27.4\n', 'config: { go: { version: "1.27.4" } }').status).toBe('ok');
+  });
+
+  it('reads the env file as Laravel Go does, and names the line it cannot read without its content', () => {
+    expect(readGoEnvValues('APP_KEY=${UNSET}\nexport APP_URL=https://a.example.com\nA=1\nA=2', '.env.dev').values)
+      .toMatchObject({ APP_KEY: '', APP_URL: 'https://a.example.com', A: '2' });
+
+    const { problem } = readGoEnvValues('A=1\nAPP_KEY="sentinel-secret', '.env.dev');
+    expect(problem).toMatchObject({ status: 'fix', label: 'Env file (.env.dev)' });
+    expect(problem!.detail).toContain('on line 2');
+    expect(problem!.detail).not.toContain('sentinel-secret');
+  });
+
+  it('asks for go.sum, and for a .dockerignore that leaves out a local binary', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-go-'));
+    fs.writeFileSync(path.join(dir, 'go.mod'), 'module app\n\ngo 1.27\n');
+    fs.writeFileSync(path.join(dir, '.dockerignore'), 'node_modules\n');
+    fs.writeFileSync(path.join(dir, 'app'), '');
+
+    expect(goAppChecks(dir, '').map(({ label, status }) => [label, status])).toEqual([['Go version', 'ok'], ['go.sum', 'fix'], ['.dockerignore', 'warn']]);
+
+    fs.writeFileSync(path.join(dir, 'go.sum'), '');
+    fs.appendFileSync(path.join(dir, '.dockerignore'), '/app\n');
+    expect(goAppChecks(dir, '').map(({ status }) => status)).toEqual(['ok', 'ok']);
+
+    // A package folder named app isn't the binary: `/app` would leave it out.
+    const withPackage = fs.mkdtempSync(path.join(os.tmpdir(), 'sst-laravel-doctor-go-'));
+    fs.writeFileSync(path.join(withPackage, 'go.sum'), '');
+    fs.writeFileSync(path.join(withPackage, '.dockerignore'), 'node_modules\n');
+    fs.mkdirSync(path.join(withPackage, 'app'));
+    expect(goAppChecks(withPackage, '').map(({ label }) => label)).not.toContain('.dockerignore');
+  });
+
+  it('names Laravel Go in the APP_URL warning', () => {
+    expect(rustAppUrlCheck('APP_URL=http://localhost:8000\n', '.env.dev', 'Laravel Go')!.detail).toContain('Laravel Go answers 400');
   });
 });
 

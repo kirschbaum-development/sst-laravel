@@ -153,7 +153,7 @@ describe('buildImage for Laravel Rust', () => {
       role: 'rust',
       confPath: '/app/.sst/laravel/conf',
       buildCommands: ['true'],
-      rust: { binary: 'example-app', viteEnvironment: '{"VITE_A":"a"}', containerType: 'cli' },
+      build: { binary: 'example-app', viteEnvironment: '{"VITE_A":"a"}', containerType: 'cli' },
     });
 
     expect(image.dockerfile).toBe('./node_modules/@kirschbaum-development/sst-laravel/Dockerfile.rust');
@@ -173,18 +173,54 @@ describe('buildImage for Laravel Rust', () => {
   });
 
   it('resolves Outputs and checks the versions and the binary', async () => {
-    const args = (rust: Record<string, unknown>) => resolved(buildImage({ ...options, role: 'rust', rust: { containerType: 'web', ...rust } as any }).args);
+    const args = (rust: Record<string, unknown>) => resolved(buildImage({ ...options, role: 'rust', build: { containerType: 'web', ...rust } as any }).args);
 
     expect(await args({ version: output('1.99'), node: output('22'), binary: output('example-app') })).toMatchObject({
       RUST_VERSION: '1.99',
       NODE_VERSION: '22',
       BINARY: 'example-app',
     });
-    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', version: '1.99; rm -rf /' } }))
+    expect(() => buildImage({ ...options, role: 'rust', build: { containerType: 'web', version: '1.99; rm -rf /' } }))
       .toThrow('config.rust.version must be a string such as "1.100", not "1.99; rm -rf /".');
-    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', binary: '../app' } }))
+    expect(() => buildImage({ ...options, role: 'rust', build: { containerType: 'web', binary: '../app' } }))
       .toThrow('config.rust.binary must be a string such as "example-app"');
-    expect(() => buildImage({ ...options, role: 'rust', rust: { containerType: 'web', node: '' } })).toThrow('config.rust.node must be a string');
+    expect(() => buildImage({ ...options, role: 'rust', build: { containerType: 'web', node: '' } })).toThrow('config.rust.node must be a string');
+  });
+});
+
+describe('buildImage for Laravel Go', () => {
+  const resolved = (args: unknown) => new Promise<Record<string, string>>((resolve) => output(args).apply((value) => resolve(value as Record<string, string>)));
+
+  it('builds Dockerfile.go with the Go build args and none of PHP or Rust', async () => {
+    const image = buildImage({
+      ...options,
+      role: 'go',
+      confPath: '/app/.sst/laravel/conf',
+      build: { viteEnvironment: '{"VITE_A":"a"}', assets: false, containerType: 'web', environmentSource: '.env.production' },
+    });
+
+    expect(image.dockerfile).toBe('./node_modules/@kirschbaum-development/sst-laravel/Dockerfile.go');
+    expect(await resolved(image.args)).toEqual({
+      GO_VERSION: '1.27',
+      NODE_VERSION: '24',
+      ASSETS_MODE: 'none',
+      ASSETS_COMMAND: '',
+      SST_VITE_ENV: '{"VITE_A":"a"}',
+      SST_ENV_SOURCE: '.env.production',
+      CONF_PATH: '/.sst/laravel/conf',
+      CUSTOM_CONF_PATH: '/.sst/laravel/web',
+      DEPLOY_PATH: '/.sst/laravel/deploy',
+      CONTAINER_TYPE: 'web',
+    });
+  });
+
+  it('checks the versions and the assets command under config.go', () => {
+    expect(() => buildImage({ ...options, role: 'go', build: { containerType: 'web', version: '1.27 && x' } }))
+      .toThrow('config.go.version must be a string such as "1.27"');
+    expect(() => buildImage({ ...options, role: 'go', build: { containerType: 'web', assets: ' ' } }))
+      .toThrow('config.go.assets must be a shell command, or false');
+    expect(() => buildImage({ ...options, role: 'go', build: { containerType: 'web', binary: 'app' } }))
+      .toThrow('config.go has no binary option');
   });
 });
 
@@ -244,7 +280,7 @@ describe('environmentSourceInContext', () => {
   });
 
   it('passes it to the Laravel Rust build', async () => {
-    const image = buildImage({ ...options, role: 'rust', rust: { containerType: 'web', environmentSource: 'config/production.env' } });
+    const image = buildImage({ ...options, role: 'rust', build: { containerType: 'web', environmentSource: 'config/production.env' } });
 
     expect(image.args).toMatchObject({ SST_ENV_SOURCE: 'config/production.env' });
   });

@@ -83,6 +83,16 @@ describe('ensureDockerIgnore', () => {
   });
 });
 
+describe('Laravel Go', () => {
+  it('writes defaults that leave out the frontend build and what the app wrote to storage, but not a folder named app', () => {
+    const content = buildDockerIgnoreContent(null, 'go')!;
+
+    expect(content.split('\n')).not.toContain('/app');
+    expect(content.split('\n')).toEqual(expect.arrayContaining(['node_modules', '.env', '.env.*', 'public/build', 'bootstrap/ssr', 'storage/logs/*', '.sst', '!.sst/laravel']));
+    expect(content.split('\n')).not.toContain('target');
+  });
+});
+
 describe('Laravel Rust', () => {
   it("writes defaults that leave out Cargo's target folder and the frontend build, but keep tests", () => {
     const content = buildDockerIgnoreContent(null, 'rust')!;

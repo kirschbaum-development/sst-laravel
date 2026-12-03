@@ -7,7 +7,13 @@ import { findSstConfig, extractSstProjectName, extractVaultPathOptions, resolveV
 import { pullSecrets, getSecretInfo, listAvailableStages } from '../../src/secrets-manager.js';
 import { toEnvFileContent } from '../../src/dotenv.js';
 import { toDotenvyFileContent } from '../../src/dotenvy.js';
+import { toGodotenvFileContent, toGodotenvValue } from '../../src/godotenv.js';
 import { resolveRuntimeOption } from '../utils/project.js';
+
+/** The variables whose values Laravel Go can't read back from a `.env` file, by name. */
+export function findUnwritableGoValues(variables: Record<string, string>): string[] {
+  return Object.keys(variables).filter((key) => toGodotenvValue(variables[key]) === undefined);
+}
 
 export const envPullCommand = new Command('env:pull')
   .description('Pull environment variables from AWS Secrets Manager')
@@ -15,7 +21,7 @@ export const envPullCommand = new Command('env:pull')
   .option('-p, --path <path>', 'Secrets Manager path (default: the RemoteEnvVault path in sst.config.ts, or /{app}/{stage}/env)')
   .option('-o, --output <file>', 'Output file path (default: .env.{stage})')
   .option('-f, --force', 'Overwrite existing file without confirmation')
-  .option('--runtime <runtime>', 'php or rust: how to write the file (default: detected from the current folder)')
+  .option('--runtime <runtime>', 'php, rust, or go: how to write the file (default: detected from the current folder)')
   .action(async (options: { stage?: string; path?: string; output?: string; force?: boolean; runtime?: string }) => {
     try {
       const configPath = findSstConfig();
@@ -109,10 +115,22 @@ export const envPullCommand = new Command('env:pull')
 
       // Convert to .env format and write
       // Written so the app reads back exactly these values: Laravel Rust
-      // reads .env files with other rules than Laravel.
-      const envContent = resolveRuntimeOption(options.runtime, process.cwd()) === 'rust'
+      // and Laravel Go read .env files with other rules than Laravel.
+      const runtime = resolveRuntimeOption(options.runtime, process.cwd());
+
+      // A file without them would delete them from the vault on the next
+      // env:push, so nothing is written.
+      const unwritable = runtime === 'go' ? findUnwritableGoValues(secrets) : [];
+      if (unwritable.length > 0) {
+        console.error(`Error: ${unwritable.join(', ')} can't be written so Laravel Go reads ${unwritable.length === 1 ? 'its value' : 'their values'} back (a value that ends with " or \\ and has both a ' and a line break). ${outputFile} is unchanged. Pull with --runtime php to get every value in a file env:push reads back exactly, or change ${unwritable.length === 1 ? 'that value' : 'those values'} in the vault.`);
+        process.exit(1);
+      }
+
+      const envContent = runtime === 'rust'
         ? toDotenvyFileContent(secrets)
-        : toEnvFileContent(secrets);
+        : runtime === 'go'
+          ? toGodotenvFileContent(secrets)
+          : toEnvFileContent(secrets);
       fs.writeFileSync(outputPath, envContent + '\n');
 
       console.log(`Successfully pulled ${Object.keys(secrets).length} variables to ${outputFile}`);

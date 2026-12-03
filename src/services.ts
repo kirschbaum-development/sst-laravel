@@ -18,7 +18,7 @@ import {
 import { buildDefaultPublicPorts, Port } from './load-balancer';
 import { assertLoadBalancerArgs } from './load-balancer-hardening';
 import { buildServiceArgs, findDeprecatedTopLevelKeys, resolveAdvancedArgs } from './service-args';
-import { assertRuntimeOptions, resolveRuntime, Runtime } from './runtime';
+import { assertRuntimeOptions, BinaryRuntime, frameworkName, isBinaryRuntime, resolveRuntime, Runtime } from './runtime';
 import { buildSizeDefaults } from './size';
 import { buildWebServerEnvironment } from './web-server';
 
@@ -29,17 +29,17 @@ export type ResolvedReverbArgs = LaravelReverbArgs & {
   port: number;
 };
 
-/** The process that serves HTTP in the web container of a Laravel Rust app. */
+/** The process that serves HTTP in the web container of a Laravel Rust or Go app. */
 export const RUST_SERVER_TASK = 'laravel-server';
 
 /**
- * How long a Laravel Rust container gets to stop, by what it runs. ECS
+ * How long a Laravel Rust or Go container gets to stop, by what it runs. ECS
  * allows `stopTimeout` seconds from SIGTERM to SIGKILL (120 at most on
  * Fargate); s6 kills a process `timeoutKill` ms after asking it to stop, so
  * the container exits before ECS kills it.
  *
- * - A server alone (web, Reverb) drains its requests: Laravel Rust waits up
- *   to `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default.
+ * - A server alone (web, Reverb) drains its requests: Laravel Rust and Go
+ *   wait up to `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default.
  * - A queue worker finishes the jobs it runs, and the scheduler the runs in
  *   progress, so they get as long as Fargate allows.
  */
@@ -58,16 +58,16 @@ export interface ServicePlan {
   /** Logical name of the `sst.aws.Service`. */
   resourceName: string;
   /** The Dockerfile that builds the image: `Dockerfile.<image>`. */
-  image: 'web' | 'worker' | 'rust';
+  image: 'web' | 'worker' | BinaryRuntime;
   /**
-   * `CONTAINER_TYPE` in the Laravel Rust images: `web`, or `cli` for workers
-   * and Reverb, as in the PHP images, so a deployment script can tell them
-   * apart the same way.
+   * `CONTAINER_TYPE` in the Laravel Rust and Go images: `web`, or `cli` for
+   * workers and Reverb, as in the PHP images, so a deployment script can
+   * tell them apart the same way.
    */
   containerType?: 'web' | 'cli';
-  /** Seconds ECS gives the container to stop (Laravel Rust). */
+  /** Seconds ECS gives the container to stop (Laravel Rust and Go). */
   stopTimeout?: number;
-  /** Where `sst dev` runs `devCommand` (Laravel Rust: the app folder). */
+  /** Where `sst dev` runs `devCommand` (Laravel Rust and Go: the app folder). */
   devDirectory?: Input<string>;
   /** Build folder for the generated s6 services, copied into the image. */
   buildPath: string;
@@ -100,7 +100,7 @@ export function resolveReverbArgs(config?: boolean | LaravelReverbArgs, runtime:
 
   return {
     ...reverb,
-    command: reverb.command ?? (runtime === 'rust' ? 'exec app reverb:start' : 'php artisan reverb:start'),
+    command: reverb.command ?? (isBinaryRuntime(runtime) ? 'exec app reverb:start' : 'php artisan reverb:start'),
     host: reverb.host ?? '0.0.0.0',
     port: reverb.port ?? 8080,
   };
@@ -202,8 +202,8 @@ export function planServices(name: string, args: LaravelArgs, options: PlanServi
     }
   });
 
-  const plans: ServicePlan[] = runtime === 'rust'
-    ? planRustServices(name, args, options, workers)
+  const plans: ServicePlan[] = isBinaryRuntime(runtime)
+    ? planBinaryServices(runtime, name, args, options, workers)
     : planPhpServices(name, args, options, workers);
 
   for (const plan of plans) {
@@ -315,7 +315,7 @@ function planPhpServices(name: string, args: LaravelArgs, options: PlanServicesO
 }
 
 /**
- * Gives every process of a Laravel Rust container its `timeoutKill`, and
+ * Gives every process of a Laravel Rust or Go container its `timeoutKill`, and
  * returns the container's `stopTimeout`: a container that runs a queue
  * worker, the scheduler, or a task of its own gets the long budget, as those
  * may be in the middle of a job.
@@ -339,23 +339,30 @@ function cargoRun(binary: Input<string> | undefined, command?: string): Input<st
   return typeof binary === 'string' || binary === undefined ? run(binary) : output(binary).apply(run);
 }
 
+/** `go run .`, from the app folder, with the app's command. */
+function goRun(command?: string): string {
+  return ['go run .', ...(command ? [command] : [])].join(' ');
+}
+
 /**
- * The services of a Laravel Rust app. Every one runs the `Dockerfile.rust`
- * image: the app's binary under s6-overlay, as `www-data`. The web container
- * runs the server (`app`, on port 8080) as one of its processes.
+ * The services of a Laravel Rust or Laravel Go app. Every one runs the
+ * `Dockerfile.rust` or `Dockerfile.go` image: the app's binary under
+ * s6-overlay, as `www-data`. The web container runs the server (`app`, on
+ * port 8080) as one of its processes.
  */
-function planRustServices(name: string, args: LaravelArgs, options: PlanServicesOptions, workers: NamedWorkers): ServicePlan[] {
+function planBinaryServices(runtime: BinaryRuntime, name: string, args: LaravelArgs, options: PlanServicesOptions, workers: NamedWorkers): ServicePlan[] {
   const { sitePath, buildPath, reverb } = options;
-  const binary = args.config?.rust?.binary;
+  const binary = runtime === 'rust' ? args.config?.rust?.binary : undefined;
+  const run = (command?: string) => (runtime === 'go' ? goRun(command) : cargoRun(binary, command));
   const plans: ServicePlan[] = [];
 
   if (args.web) {
     const web = args.web;
     const { loadBalancer, transform, ...serviceArgs } = resolveBlockServiceArgs('web', web);
-    const ownTasks = buildBackgroundTasks(web, { runtime: 'rust', label: 'web' });
+    const ownTasks = buildBackgroundTasks(web, { runtime, label: 'web' });
 
     if (RUST_SERVER_TASK in ownTasks) {
-      throw new Error(`web.tasks.${RUST_SERVER_TASK} is the name of the process that serves HTTP in a Laravel Rust app. Name the task something else.`);
+      throw new Error(`web.tasks.${RUST_SERVER_TASK} is the name of the process that serves HTTP in a ${frameworkName(runtime)} app. Name the task something else.`);
     }
 
     const { tasks, stopTimeout } = withShutdownBudget(
@@ -373,7 +380,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       kind: 'web',
       label: 'web',
       resourceName: `${name}-Web`,
-      image: 'rust',
+      image: runtime,
       containerType: 'web',
       stopTimeout,
       buildPath: path.resolve(buildPath, 'web'),
@@ -389,8 +396,8 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
               httpsRedirect: web.httpsRedirect ?? true,
             }),
             // `/up` answers the load balancer whatever the Host header is.
-            // Every other route of a Laravel Rust app answers 400 to the
-            // task's IP address, which the load balancer sends.
+            // Every other route of a Laravel Rust or Go app answers 400 to
+            // the task's IP address, which the load balancer sends.
             health: {
               '8080/http': output(web.healthCheck ?? {}).apply((healthCheck) => ({ path: '/up', ...healthCheck })),
             },
@@ -398,7 +405,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       loadBalancerOptions: web.loadBalancer,
       transform,
       environment: {},
-      devCommand: cargoRun(binary),
+      devCommand: run(),
       devDirectory: sitePath,
     });
   }
@@ -407,7 +414,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
     const label = `workers[${workerName}]`;
     const { loadBalancer, transform, ...serviceArgs } = resolveBlockServiceArgs(label, worker);
     const { tasks, stopTimeout } = withShutdownBudget(
-      buildBackgroundTasks(worker, { stopContainerOnExit: true, runtime: 'rust', label }),
+      buildBackgroundTasks(worker, { stopContainerOnExit: true, runtime, label }),
       [],
     );
     // What the worker runs: its queue worker, else its scheduler, else its first task of the app's binary.
@@ -421,7 +428,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       workerName,
       label,
       resourceName: `${name}-${workerName}`,
-      image: 'rust',
+      image: runtime,
       containerType: 'cli',
       stopTimeout,
       buildPath: path.resolve(buildPath, `worker-${workerName}`),
@@ -432,7 +439,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       loadBalancerOptions: worker.loadBalancer,
       transform,
       environment: {},
-      devCommand: cargoRun(binary, queue ?? (worker.scheduler ? 'schedule:work' : ownTask ?? 'queue:work')),
+      devCommand: run(queue ?? (worker.scheduler ? 'schedule:work' : ownTask ?? 'queue:work')),
       devDirectory: sitePath,
     });
   }
@@ -446,7 +453,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       kind: 'reverb',
       label: 'reverb',
       resourceName: `${name}-Reverb`,
-      image: 'rust',
+      image: runtime,
       containerType: 'cli',
       stopTimeout,
       buildPath: path.resolve(buildPath, 'worker-reverb'),
@@ -470,7 +477,7 @@ function planRustServices(name: string, args: LaravelArgs, options: PlanServices
       loadBalancerOptions: reverb.loadBalancer,
       transform,
       environment: {},
-      devCommand: cargoRun(binary, 'reverb:start'),
+      devCommand: run('reverb:start'),
       devDirectory: sitePath,
     });
   }

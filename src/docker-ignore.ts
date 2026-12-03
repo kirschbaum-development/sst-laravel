@@ -55,6 +55,36 @@ database/*.sqlite-*
 .vscode
 `;
 
+/**
+ * The defaults of a Laravel Go app (`type: "go"`). The image builds the
+ * binary and the frontend itself, so their outputs stay out, as do local env
+ * files and what the app wrote to storage. Not `/app`, the binary `go build
+ * -o app .` writes: it would leave out a package folder named `app` too.
+ * The build copies the app without that file, and `doctor` suggests the
+ * line when the file is there.
+ */
+export const GO_DOCKER_IGNORE_DEFAULTS = `# Added by sst-laravel: keeps local-only files and build output out of the image build.
+# Edit as needed.
+.git
+node_modules
+.vite
+.env
+.env.*
+public/build
+public/hot
+bootstrap/ssr
+storage/app/*
+!storage/app/.gitignore
+storage/framework/*
+!storage/framework/.gitignore
+storage/logs/*
+!storage/logs/.gitignore
+storage/*.sqlite
+storage/*.sqlite-*
+.idea
+.vscode
+`;
+
 const SST_LINES = ['', '# sst', '.sst', '', '# sst-laravel', '!.sst/laravel'];
 
 /** Whether an ignore file leaves Cargo's `target` folder out. */
@@ -82,8 +112,8 @@ export function resolveDockerIgnorePath(context: string, dockerfile: string): st
  * `.sst` lines (re)appended, so user rules are kept as they are. A missing
  * file gets the safe defaults as well. Returns `null` when nothing changes.
  */
-export function buildDockerIgnoreContent(existing: string | null, runtime: 'php' | 'rust' = 'php'): string | null {
-  const defaults = runtime === 'rust' ? RUST_DOCKER_IGNORE_DEFAULTS : DOCKER_IGNORE_DEFAULTS;
+export function buildDockerIgnoreContent(existing: string | null, runtime: 'php' | 'rust' | 'go' = 'php'): string | null {
+  const defaults = runtime === 'rust' ? RUST_DOCKER_IGNORE_DEFAULTS : runtime === 'go' ? GO_DOCKER_IGNORE_DEFAULTS : DOCKER_IGNORE_DEFAULTS;
   const lines = (existing ?? defaults).split('\n').filter((line) => !isSstLine(line));
 
   // Drop trailing blank lines so re-running does not grow the file.
@@ -102,7 +132,7 @@ export function buildDockerIgnoreContent(existing: string | null, runtime: 'php'
  * local-only files above. Returns a message for the deploy output when the
  * file was written.
  */
-export function ensureDockerIgnore(context: string, dockerfile: string, runtime: 'php' | 'rust' = 'php'): string | null {
+export function ensureDockerIgnore(context: string, dockerfile: string, runtime: 'php' | 'rust' | 'go' = 'php'): string | null {
   const ignorePath = resolveDockerIgnorePath(context, dockerfile);
   const existing = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath).toString() : null;
   const content = buildDockerIgnoreContent(existing, runtime);

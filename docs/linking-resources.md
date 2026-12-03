@@ -16,7 +16,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 The `DB_*`, `REDIS_*` and `AWS_*` environment variables will be automatically injected into your Laravel application.
 
-A [Laravel Rust](rust.md) app connects with URLs instead: `DATABASE_URL`, `REDIS_URL`, and the others in [Laravel Rust](rust.md#linked-resources).
+A [Laravel Rust](rust.md) or [Laravel Go](go.md) app connects with URLs instead: `DATABASE_URL`, `REDIS_URL`, and the others in [Laravel Rust](rust.md#linked-resources) and [Laravel Go](go.md#linked-resources).
 
 You can also [import existing resources](https://sst.dev/docs/import-resources/) into SST, in case you already have resources like databases, buckets, etc. created and in use in your AWS account.
 

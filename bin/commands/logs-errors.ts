@@ -22,10 +22,11 @@ interface LogsErrorsOptions {
  * Groups the error lines of the window, from JSON Laravel logs (Monolog's
  * `level`, `level_name`, `message`, `context.exception`), text Laravel logs
  * (`[time] env.ERROR: message {"exception":"[object] (Class(code: 0): ... at
- * /path:line)`), PHP fatal errors, and Laravel Rust's JSON logs
- * (`"level":"error"`, `message`, `error.type`, `error.location`). An error
- * with an exception (or a Rust error type) is keyed by its class and the
- * file that threw it; one without, by its message.
+ * /path:line)`), PHP fatal errors, Laravel Rust's JSON logs
+ * (`"level":"error"`, `message`, `error.type`, `error.location`), and
+ * Laravel Go's (`"level":"error"`, `message`, `type`, `location`). An error
+ * with an exception (or a Rust or Go error type) is keyed by its class and
+ * the file that threw it; one without, by its message.
  */
 export const errorsQuery = (limit: number) => `fields @timestamp, @log, @logStream
 | filter level >= 400 or level = "error" or @message like /\\.(ERROR|CRITICAL|ALERT|EMERGENCY): / or @message like /PHP (Fatal|Parse) error/
@@ -35,11 +36,11 @@ export const errorsQuery = (limit: number) => `fields @timestamp, @log, @logStre
 | parse @message /(?<pclass>PHP Fatal error|PHP Parse error): +(?<pmessage>.+) in (?<pfile>\\/[^ ]+ on line \\d+|\\/[^ ]+:\\d+)/
 | parse @message /"level":\\s*"(?<rlevel>error)"/
 | fields coalesce(message, tmessage, pmessage) as errorMessage
-| fields coalesce(context.exception.class, error.type, tclass, pclass) as errorClass
+| fields coalesce(context.exception.class, error.type, type, tclass, pclass) as errorClass
 | fields coalesce(errorClass, errorMessage) as errorKey
-| fields coalesce(context.exception.file, error.location, tfile, pfile) as errorFile
+| fields coalesce(context.exception.file, error.location, location, tfile, pfile) as errorFile
 | fields coalesce(level_name, tlevel, toupper(rlevel), "CRITICAL") as errorLevel
-| stats count(*) as count, min(@timestamp) as firstSeen, max(@timestamp) as lastSeen, latest(errorClass) as class, latest(errorMessage) as lastMessage, latest(@log) as lastLog, latest(@logStream) as lastStream by errorKey, errorFile, errorLevel
+| stats count(*) as count, min(@timestamp) as firstSeen, max(@timestamp) as lastSeen, latest(errorClass) as class, latest(errorMessage) as lastMessage, latest(@log) as lastLog, latest(@logStream) as lastStream, latest(rlevel) as jsonLevel by errorKey, errorFile, errorLevel
 | sort count desc
 | limit ${limit}`;
 
@@ -55,6 +56,8 @@ export interface ErrorGroup {
   /** Where the latest one came from. */
   service: string | null;
   task: string | null;
+  /** From a JSON log with a string `level` (Laravel Rust or Go), not a PHP one. */
+  json?: boolean;
 }
 
 /**
@@ -76,6 +79,7 @@ export function toErrorGroup(row: InsightsRow, sources: LogSource[]): ErrorGroup
     lastSeen: insightsTimeToIso(row.lastSeen),
     service: sources.find((source) => source.logGroup === logGroup)?.service ?? null,
     task: row.lastStream ? taskIdFromStream(row.lastStream) ?? null : null,
+    ...(row.jsonLevel?.trim() ? { json: true } : {}),
   };
 }
 
@@ -99,6 +103,7 @@ export function mergeErrorGroups(groups: ErrorGroup[]): ErrorGroup[] {
     const latest = (group.lastSeen ?? '') > (existing.lastSeen ?? '') ? group : existing;
     merged.set(key, {
       ...latest,
+      ...(existing.json || group.json ? { json: true } : {}),
       count: existing.count + group.count,
       firstSeen: [existing.firstSeen, group.firstSeen].filter(Boolean).sort()[0],
       lastSeen: latest.lastSeen,
@@ -132,7 +137,10 @@ export function formatErrorGroups(groups: ErrorGroup[]): string[] {
 /**
  * How to read the full lines of the errors: the window's logs, narrowed with
  * the filter of the formats the errors came in. Laravel Rust's JSON logs
- * (an error type with `::`) need a JSON filter; the PHP formats a text one.
+ * (an error type with `::`) and Laravel Go's (a Go type, `*pkg.Type`) need
+ * a JSON filter; the PHP formats a text one. An error a Laravel Rust or Go
+ * app logged without an error type has no class, but its JSON level says
+ * which filter finds it.
  */
 export function fullLinesHints(groups: ErrorGroup[], options: Pick<LogsErrorsOptions, 'stage' | 'cluster' | 'region'>, window: { start: number; end: number }): string[] {
   const target = [
@@ -140,13 +148,22 @@ export function fullLinesHints(groups: ErrorGroup[], options: Pick<LogsErrorsOpt
     ...(options.region ? [`--region ${options.region}`] : []),
   ].join(' ');
   const command = `npx sst-laravel logs ${target} --no-follow --start ${new Date(window.start).toISOString()} --end ${new Date(window.end).toISOString()}`;
-  const rust = groups.some((group) => group.class?.includes('::'));
-  const php = groups.some((group) => !group.class?.includes('::'));
+  // `%T` of a Go error: `*errors.errorString`, `models.NotFound`. PHP
+  // classes have no dot, Rust types have `::`.
+  const isGo = (group: ErrorGroup) => /^\*?[A-Za-z_]\w*\.[A-Za-z_]\w*$/.test(group.class ?? '');
+  const isRust = (group: ErrorGroup) => Boolean(group.class?.includes('::'));
+  const classlessJson = (group: ErrorGroup) => Boolean(group.json) && !isRust(group) && !isGo(group);
+  const rust = groups.some(isRust);
+  const go = groups.some(isGo);
+  const json = groups.some(classlessJson);
+  const php = groups.some((group) => !isRust(group) && !isGo(group) && !group.json);
 
   return [
     `Full lines: ${command}`,
     ...(php ? [`  only the PHP errors: add --filter '?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`] : []),
     ...(rust ? [`  only the Laravel Rust errors: add --filter '{ $.level = "error" }'`] : []),
+    ...(go ? [`  only the Laravel Go errors: add --filter '{ $.level = "error" }'`] : []),
+    ...(json && !rust && !go ? [`  only the Laravel Rust or Go errors: add --filter '{ $.level = "error" }'`] : []),
   ];
 }
 

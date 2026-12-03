@@ -6,7 +6,7 @@ Secure defaults, support for auto-scaling, role-based permissions with no access
 
 Define your web service, queue workers, scheduler, Reverb, and linked AWS resources in code. SST Laravel builds the Docker images and deploys the infrastructure for you.
 
-It deploys [Laravel Rust](https://laravel.com/rust) apps too, with `type: "rust"`. This is experimental: see [Laravel Rust](docs/rust.md).
+It deploys [Laravel Rust](https://laravel.com/rust) and [Laravel Go](https://laravel.com/go) apps too, with `type: "rust"` or `type: "go"`. This is experimental: see [Laravel Rust](docs/rust.md) and [Laravel Go](docs/go.md).
 
 ![SST Laravel infrastructure: your Laravel app on Fargate, a load balancer, linked resources, and your AWS account](images/infrastructure.png)
 

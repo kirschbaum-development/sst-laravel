@@ -19,7 +19,7 @@ const app = new LaravelService('MyLaravelApp', {
 
 ## Running a queue worker
 
-`queue` runs `php artisan queue:work`, or `app queue:work` in a [Laravel Rust](rust.md) app. `true` works the app's default connection and queue; pass the connection and the queues to work, in priority order:
+`queue` runs `php artisan queue:work`, or `app queue:work` in a [Laravel Rust](rust.md) or [Laravel Go](go.md) app. `true` works the app's default connection and queue; pass the connection and the queues to work, in priority order:
 
 ```js
 const app = new LaravelService('MyLaravelApp', {
@@ -32,7 +32,7 @@ const app = new LaravelService('MyLaravelApp', {
 });
 ```
 
-When the queue worker exits, the container stops, so ECS replaces it, as with Horizon. In a Laravel Rust app, `concurrency` runs several jobs at once in one worker.
+When the queue worker exits, the container stops, so ECS replaces it, as with Horizon. In a Laravel Rust or Go app, `concurrency` runs several jobs at once in one worker.
 
 ## Running Laravel Horizon
 

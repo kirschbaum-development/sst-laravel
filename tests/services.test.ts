@@ -275,6 +275,45 @@ describe('planServices for Laravel Rust', () => {
   });
 });
 
+describe('planServices for Laravel Go', () => {
+  const go = (args: Record<string, unknown>) =>
+    planServices('App', { type: 'go', ...args } as any, { sitePath: './app', buildPath: '/build', reverb: resolveReverbArgs(args.reverb as any, 'go') });
+
+  it('builds every service from the Go image, and runs them as Laravel Rust apps run', () => {
+    const [web, worker] = go({ web: {}, workers: [{ name: 'queue', queue: { concurrency: 8 }, scheduler: true }] });
+
+    expect([web, worker].map(({ kind, image, containerType }) => ({ kind, image, containerType }))).toEqual([
+      { kind: 'web', image: 'go', containerType: 'web' },
+      { kind: 'worker', image: 'go', containerType: 'cli' },
+    ]);
+    expect(web.tasks).toEqual({ 'laravel-server': { command: 'exec app', stopContainerOnExit: true, timeoutKill: 25000 } });
+    expect(web.stopTimeout).toBe(30);
+    expect(worker.tasks).toEqual({
+      'laravel-scheduler': { command: 'exec app schedule:work', stopContainerOnExit: true, timeoutKill: 110000 },
+      'laravel-queue': { command: 'exec app queue:work --concurrency=8', stopContainerOnExit: true, timeoutKill: 110000 },
+    });
+    expect(worker.stopTimeout).toBe(120);
+  });
+
+  it('runs the app with go run in sst dev, from the app folder', () => {
+    const plans = go({ web: {}, workers: [{ name: 'queue', queue: { queues: ['emails'] } }, { name: 'cron', scheduler: true }] });
+
+    expect(plans.map(({ devCommand, devDirectory }) => ({ devCommand, devDirectory }))).toEqual([
+      { devCommand: 'go run .', devDirectory: './app' },
+      { devCommand: 'go run . queue:work --queue=emails', devDirectory: './app' },
+      { devCommand: 'go run . schedule:work', devDirectory: './app' },
+    ]);
+  });
+
+  it('rejects Reverb, the PHP options, and the other runtimes\' options', () => {
+    expect(() => go({ web: {}, reverb: true })).toThrow('reverb is not supported with type: "go"');
+    expect(() => go({ web: { horizon: true } })).toThrow('web.horizon only applies to PHP apps: Laravel Go has no Horizon');
+    expect(() => go({ config: { rust: {} }, web: {} })).toThrow('config.rust only applies with type: "rust".');
+    expect(() => plan({ config: { go: {} }, web: {} })).toThrow('config.go only applies with type: "go".');
+    expect(() => go({ web: { tasks: { 'laravel-server': { command: 'x' } } } })).toThrow('in a Laravel Go app');
+  });
+});
+
 describe('the queue option of a PHP app', () => {
   it('runs php artisan queue:work as the process s6 stops', () => {
     const [, worker] = plan({ web: {}, workers: [{ name: 'queue', queue: { connection: 'redis', queues: ['high', 'default'] } }] });
@@ -282,9 +321,9 @@ describe('the queue option of a PHP app', () => {
     expect(worker.tasks['laravel-queue']).toEqual({ command: 'exec php artisan queue:work redis --queue=high,default', stopContainerOnExit: true });
   });
 
-  it('rejects concurrency, which only Laravel Rust has', () => {
+  it('rejects concurrency, which only Laravel Rust and Go have', () => {
     expect(() => plan({ workers: [{ name: 'queue', queue: { concurrency: 2 } }] }))
-      .toThrow('workers[queue].queue.concurrency only applies to Laravel Rust apps');
+      .toThrow('workers[queue].queue.concurrency only applies to Laravel Rust and Laravel Go apps');
   });
 });
 

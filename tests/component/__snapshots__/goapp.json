@@ -1,0 +1,1145 @@
+[
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "GoApp-queueAutoScalingCpuPolicy",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "name": "app-dev-GoAppqueueAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "GoApp-queueAutoScalingMemoryPolicy",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "name": "app-dev-GoAppqueueAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "GoApp-WebAutoScalingCpuPolicy",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "name": "app-dev-GoAppWebAutoScalingCpuPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageCPUUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/policy:Policy",
+    "name": "GoApp-WebAutoScalingMemoryPolicy",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "name": "app-dev-GoAppWebAutoScalingMemoryPolicy-<random>",
+      "policyType": "TargetTrackingScaling",
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs",
+      "targetTrackingScalingPolicyConfiguration": {
+        "predefinedMetricSpecification": {
+          "predefinedMetricType": "ECSServiceAverageMemoryUtilization"
+        },
+        "targetValue": 70
+      }
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "GoApp-queueAutoScalingTarget",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-queue",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:appautoscaling/target:Target",
+    "name": "GoApp-WebAutoScalingTarget",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "maxCapacity": 1,
+      "minCapacity": 1,
+      "resourceId": "service/app-dev-GoAppClusterCluster-<random>/GoApp-Web",
+      "scalableDimension": "ecs:service:DesiredCount",
+      "serviceNamespace": "ecs"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "GoApp-EcsEventsServiceEvents",
+    "parent": "GoApp",
+    "inputs": {
+      "description": "Sends the ECS events of the GoApp cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail-type": [
+          "ECS Deployment State Change",
+          "ECS Service Action"
+        ],
+        "resources": [
+          {
+            "prefix": "arn:aws:mock:us-east-1:123456789012:GoApp-ClusterCluster/"
+          }
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-GoAppEcsEventsServiceEvents-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventRule:EventRule",
+    "name": "GoApp-EcsEventsStoppedTasks",
+    "parent": "GoApp",
+    "inputs": {
+      "description": "Sends the ECS events of the GoApp cluster to its recorder (sst-laravel).",
+      "eventPattern": {
+        "detail": {
+          "clusterArn": [
+            "arn:aws:mock:us-east-1:123456789012:GoApp-ClusterCluster"
+          ],
+          "lastStatus": [
+            "STOPPED"
+          ]
+        },
+        "detail-type": [
+          "ECS Task State Change"
+        ],
+        "source": [
+          "aws.ecs"
+        ]
+      },
+      "name": "app-dev-GoAppEcsEventsStoppedTasks-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "GoApp-EcsEventsServiceEventsTarget",
+    "parent": "GoApp",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEventsRecorder",
+      "rule": "app-dev-GoAppEcsEventsServiceEvents-<random>",
+      "targetId": "app-dev-GoAppEcsEventsServiceEventsTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/eventTarget:EventTarget",
+    "name": "GoApp-EcsEventsStoppedTasksTarget",
+    "parent": "GoApp",
+    "inputs": {
+      "arn": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEventsRecorder",
+      "rule": "app-dev-GoAppEcsEventsStoppedTasks-<random>",
+      "targetId": "app-dev-GoAppEcsEventsStoppedTasksTarget-<random>"
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "GoApp-EcsEvents",
+    "parent": "GoApp",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/sst-laravel/ecs-events",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "GoApp-queueLogGroupGoApp-queue",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/app-dev-GoAppqueue-<random>/GoApp-queue",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:cloudwatch/logGroup:LogGroup",
+    "name": "GoApp-WebLogGroupGoApp-Web",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "name": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/app-dev-GoAppWeb-<random>/GoApp-Web",
+      "retentionInDays": 30
+    }
+  },
+  {
+    "type": "aws:ec2/securityGroup:SecurityGroup",
+    "name": "GoApp-WebLoadBalancerSecurityGroup",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "description": "Managed by SST",
+      "egress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "fromPort": 0,
+          "protocol": "-1",
+          "toPort": 0
+        }
+      ],
+      "ingress": [
+        {
+          "cidrBlocks": [
+            "0.0.0.0/0"
+          ],
+          "description": "Managed by SST Laravel",
+          "fromPort": 80,
+          "protocol": "tcp",
+          "toPort": 80
+        }
+      ],
+      "tags": {
+        "Name": "app-dev-GoAppWebLoadBalancerSecurityGroup"
+      },
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:ecs/cluster:Cluster",
+    "name": "GoApp-ClusterCluster",
+    "parent": "GoApp-Cluster",
+    "inputs": {
+      "name": "app-dev-GoAppClusterCluster-<random>",
+      "tags": {
+        "sst:ref:version": "2.0"
+      }
+    }
+  },
+  {
+    "type": "aws:ecs/clusterCapacityProviders:ClusterCapacityProviders",
+    "name": "GoApp-ClusterCapacityProviders",
+    "parent": "GoApp-Cluster",
+    "inputs": {
+      "capacityProviders": [
+        "FARGATE",
+        "FARGATE_SPOT"
+      ],
+      "clusterName": "app-dev-GoAppClusterCluster-<random>"
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "GoApp-queueService",
+    "parent": "GoApp-queue",
+    "dependsOn": [
+      "GoApp-EnvFile.sst.aws.EnvFile",
+      "GoApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:GoApp-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [],
+      "name": "GoApp-queue",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:GoApp-queueCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:GoApp-queueTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/service:Service",
+    "name": "GoApp-WebService",
+    "parent": "GoApp-Web",
+    "dependsOn": [
+      "GoApp-EnvFile.sst.aws.EnvFile",
+      "GoApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "cluster": "arn:aws:mock:us-east-1:123456789012:GoApp-ClusterCluster",
+      "deploymentCircuitBreaker": {
+        "enable": true,
+        "rollback": true
+      },
+      "desiredCount": 1,
+      "enableExecuteCommand": true,
+      "launchType": "FARGATE",
+      "loadBalancers": [
+        {
+          "containerName": "GoApp-Web",
+          "containerPort": 8080,
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebTargetGoApp-WebHTTP8080"
+        }
+      ],
+      "name": "GoApp-Web",
+      "networkConfiguration": {
+        "assignPublicIp": false,
+        "securityGroups": [
+          "sg-1"
+        ],
+        "subnets": [
+          "subnet-private"
+        ]
+      },
+      "serviceRegistries": {
+        "registryArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebCloudmapService"
+      },
+      "taskDefinition": "arn:aws:mock:us-east-1:123456789012:GoApp-WebTask",
+      "waitForSteadyState": false
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "GoApp-queueTask",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "VITE_FROM_VARS",
+                "value": "vars"
+              },
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "queue"
+              },
+              {
+                "name": "SST_RESOURCE_GoAppDatabase",
+                "value": {
+                  "database": "app",
+                  "host": "db.example.com",
+                  "password": "p@ss#word/1",
+                  "provider": "planetscale",
+                  "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+                  "username": "app"
+                }
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "http://GoApp-WebLoadBalancer.elb.amazonaws.com"
+              }
+            ],
+            "environmentFiles": [
+              {
+                "type": "s3",
+                "value": "arn:aws:s3:::app-dev-goappenvfiles-<random>/env/<hash>.env"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/app-dev-GoAppqueue-<random>/GoApp-queue",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "GoApp-queue",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [
+              {
+                "name": "MULTILINE_KEY",
+                "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1"
+              }
+            ],
+            "stopTimeout": 120
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:GoApp-queueExecutionRole",
+      "family": "app-dev-GoAppClusterCluster-<random>-GoApp-queue",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:GoApp-queueTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:ecs/taskDefinition:TaskDefinition",
+    "name": "GoApp-WebTask",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "containerDefinitions": {
+        "secret": [
+          {
+            "environment": [
+              {
+                "name": "VITE_FROM_VARS",
+                "value": "vars"
+              },
+              {
+                "name": "SST_LARAVEL_SERVICE",
+                "value": "web"
+              },
+              {
+                "name": "SST_RESOURCE_GoAppDatabase",
+                "value": {
+                  "database": "app",
+                  "host": "db.example.com",
+                  "password": "p@ss#word/1",
+                  "provider": "planetscale",
+                  "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+                  "username": "app"
+                }
+              },
+              {
+                "name": "SST_RESOURCE_App",
+                "value": {
+                  "name": "app",
+                  "stage": "dev"
+                }
+              },
+              {
+                "name": "APP_URL",
+                "value": "http://GoApp-WebLoadBalancer.elb.amazonaws.com"
+              }
+            ],
+            "environmentFiles": [
+              {
+                "type": "s3",
+                "value": "arn:aws:s3:::app-dev-goappenvfiles-<random>/env/<hash>.env"
+              }
+            ],
+            "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset@sha256:test",
+            "linuxParameters": {
+              "initProcessEnabled": false
+            },
+            "logConfiguration": {
+              "logDriver": "awslogs",
+              "options": {
+                "awslogs-group": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/app-dev-GoAppWeb-<random>/GoApp-Web",
+                "awslogs-region": "us-east-1",
+                "awslogs-stream-prefix": "/service"
+              }
+            },
+            "name": "GoApp-Web",
+            "portMappings": [
+              {
+                "containerPortRange": "1-65535"
+              }
+            ],
+            "pseudoTerminal": true,
+            "secrets": [
+              {
+                "name": "MULTILINE_KEY",
+                "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:test:MULTILINE_KEY::v1"
+              }
+            ],
+            "stopTimeout": 30
+          }
+        ]
+      },
+      "cpu": "256",
+      "executionRoleArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebExecutionRole",
+      "family": "app-dev-GoAppClusterCluster-<random>-GoApp-Web",
+      "memory": "512",
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+      },
+      "taskRoleArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebTaskRole",
+      "trackLatest": true,
+      "volumes": []
+    }
+  },
+  {
+    "type": "aws:iam/policy:Policy",
+    "name": "GoApp-EnvRead",
+    "parent": "GoApp",
+    "inputs": {
+      "description": "Reads the environment of the GoApp Laravel services (sst-laravel).",
+      "policy": {
+        "Statement": [
+          {
+            "Action": "s3:GetObject",
+            "Effect": "Allow",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:GoApp-EnvFiles/env/*",
+            "Sid": "ReadEnvFiles"
+          },
+          {
+            "Action": "secretsmanager:GetSecretValue",
+            "Effect": "Allow",
+            "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:/app/dev/sst-laravel/GoApp/multiline-env/*",
+            "Sid": "ReadMultilineValues"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "GoApp-EcsEventsRole",
+    "parent": "GoApp",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "description": "Records the ECS events of the GoApp cluster (sst-laravel).",
+      "inlinePolicies": [
+        {
+          "name": "logs",
+          "policy": {
+            "Statement": [
+              {
+                "Action": [
+                  "logs:CreateLogStream",
+                  "logs:PutLogEvents"
+                ],
+                "Effect": "Allow",
+                "Resource": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEvents:*"
+              }
+            ],
+            "Version": "2012-10-17"
+          }
+        }
+      ],
+      "name": "app-dev-GoAppEcsEventsRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "GoApp-queueExecutionRole",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:aws:mock:us-east-1:123456789012:GoApp-EnvRead"
+      ],
+      "name": "app-dev-GoAppqueueExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "GoApp-queueTaskRole",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-GoAppqueueTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "GoApp-WebExecutionRole",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [
+        {
+          "name": "inline",
+          "policy": {}
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:aws:mock:us-east-1:123456789012:GoApp-EnvRead"
+      ],
+      "name": "app-dev-GoAppWebExecutionRole-<random>"
+    }
+  },
+  {
+    "type": "aws:iam/role:Role",
+    "name": "GoApp-WebTaskRole",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "assumeRolePolicy": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            },
+            "Sid": "AllowAssumeRole"
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "inlinePolicies": [],
+      "name": "app-dev-GoAppWebTaskRole-<random>"
+    }
+  },
+  {
+    "type": "aws:lambda/function:Function",
+    "name": "GoApp-EcsEventsRecorder",
+    "parent": "GoApp",
+    "dependsOn": [
+      "GoApp-EcsEvents"
+    ],
+    "inputs": {
+      "architectures": [
+        "arm64"
+      ],
+      "code": {
+        "__pulumiArchive": true,
+        "assets": {}
+      },
+      "description": "Records the ECS events of the GoApp cluster in CloudWatch Logs (sst-laravel).",
+      "handler": "index.handler",
+      "loggingConfig": {
+        "applicationLogLevel": "INFO",
+        "logFormat": "JSON",
+        "logGroup": "/sst/cluster/app-dev-GoAppClusterCluster-<random>/sst-laravel/ecs-events",
+        "systemLogLevel": "WARN"
+      },
+      "memorySize": 128,
+      "name": "app-dev-GoAppEcsEventsRecorder-<random>",
+      "role": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEventsRole",
+      "runtime": "nodejs22.x",
+      "timeout": 10
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "GoApp-EcsEventsServiceEventsPermission",
+    "parent": "GoApp",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-GoAppEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEventsServiceEvents"
+    }
+  },
+  {
+    "type": "aws:lambda/permission:Permission",
+    "name": "GoApp-EcsEventsStoppedTasksPermission",
+    "parent": "GoApp",
+    "inputs": {
+      "action": "lambda:InvokeFunction",
+      "function": "app-dev-GoAppEcsEventsRecorder-<random>",
+      "principal": "events.amazonaws.com",
+      "sourceArn": "arn:aws:mock:us-east-1:123456789012:GoApp-EcsEventsStoppedTasks"
+    }
+  },
+  {
+    "type": "aws:lb/listener:Listener",
+    "name": "GoApp-WebListenerHTTP80",
+    "parent": "GoApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/listener:Listener\"}"
+    ],
+    "inputs": {
+      "defaultActions": [
+        {
+          "targetGroupArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebTargetGoApp-WebHTTP8080",
+          "type": "forward"
+        }
+      ],
+      "loadBalancerArn": "arn:aws:mock:us-east-1:123456789012:GoApp-WebLoadBalancer",
+      "port": 80,
+      "protocol": "HTTP"
+    }
+  },
+  {
+    "type": "aws:lb/loadBalancer:LoadBalancer",
+    "name": "GoApp-WebLoadBalancer",
+    "parent": "GoApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/loadBalancer:LoadBalancer\"}"
+    ],
+    "inputs": {
+      "dropInvalidHeaderFields": true,
+      "enableCrossZoneLoadBalancing": true,
+      "internal": false,
+      "loadBalancerType": "application",
+      "name": "GoAppWebLoadBal-<random>",
+      "securityGroups": [
+        "GoApp-WebLoadBalancerSecurityGroup-id"
+      ],
+      "subnets": [
+        "subnet-public"
+      ]
+    }
+  },
+  {
+    "type": "aws:lb/targetGroup:TargetGroup",
+    "name": "GoApp-WebTargetGoApp-WebHTTP8080",
+    "parent": "GoApp-Web",
+    "aliases": [
+      "{\"type\":\"aws:elasticloadbalancingv2/targetGroup:TargetGroup\"}"
+    ],
+    "inputs": {
+      "healthCheck": {
+        "healthyThreshold": 5,
+        "interval": 30,
+        "matcher": "200",
+        "path": "/up",
+        "timeout": 5,
+        "unhealthyThreshold": 2
+      },
+      "namePrefix": "HTTP",
+      "port": 8080,
+      "protocol": "HTTP",
+      "targetType": "ip",
+      "vpcId": "vpc-1"
+    }
+  },
+  {
+    "type": "aws:s3/bucket:Bucket",
+    "name": "GoApp-EnvFiles",
+    "parent": "GoApp",
+    "aliases": [
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}",
+      "{\"type\":\"aws:s3/bucketV2:BucketV2\"}"
+    ],
+    "inputs": {
+      "bucket": "app-dev-goappenvfiles-<random>",
+      "forceDestroy": true
+    }
+  },
+  {
+    "type": "aws:s3/bucketPolicy:BucketPolicy",
+    "name": "GoApp-EnvFilesPolicy",
+    "parent": "GoApp",
+    "dependsOn": [
+      "GoApp-EnvFilesPublicAccessBlock"
+    ],
+    "inputs": {
+      "bucket": "app-dev-goappenvfiles-<random>",
+      "policy": {
+        "Statement": [
+          {
+            "Action": [
+              "s3:GetObject",
+              "s3:GetObjectVersion"
+            ],
+            "Condition": {
+              "ArnNotEquals": {
+                "aws:PrincipalArn": [
+                  "arn:aws:mock:us-east-1:123456789012:GoApp-WebExecutionRole",
+                  "arn:aws:mock:us-east-1:123456789012:GoApp-queueExecutionRole"
+                ]
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": "arn:aws:mock:us-east-1:123456789012:GoApp-EnvFiles/*",
+            "Sid": "DenyReadsExceptTheServices"
+          },
+          {
+            "Action": "s3:*",
+            "Condition": {
+              "Bool": {
+                "aws:SecureTransport": "false"
+              }
+            },
+            "Effect": "Deny",
+            "Principal": "*",
+            "Resource": [
+              "arn:aws:mock:us-east-1:123456789012:GoApp-EnvFiles",
+              "arn:aws:mock:us-east-1:123456789012:GoApp-EnvFiles/*"
+            ],
+            "Sid": "DenyInsecureTransport"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  {
+    "type": "aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock",
+    "name": "GoApp-EnvFilesPublicAccessBlock",
+    "parent": "GoApp",
+    "inputs": {
+      "blockPublicAcls": true,
+      "blockPublicPolicy": true,
+      "bucket": "app-dev-goappenvfiles-<random>",
+      "ignorePublicAcls": true,
+      "restrictPublicBuckets": true
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "GoApp-queueCloudmapService",
+    "parent": "GoApp-queue",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "GoApp-queue.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "aws:servicediscovery/service:Service",
+    "name": "GoApp-WebCloudmapService",
+    "parent": "GoApp-Web",
+    "inputs": {
+      "dnsConfig": {
+        "dnsRecords": [
+          {
+            "ttl": 60,
+            "type": "A"
+          }
+        ],
+        "namespaceId": "ns-1"
+      },
+      "forceDestroy": true,
+      "name": "GoApp-Web.dev.app",
+      "namespaceId": "ns-1"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "GoApp-queueImageGoApp-queue",
+    "parent": "GoApp-queue",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/conf",
+        "CONTAINER_TYPE": "cli",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/worker-queue",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/deploy",
+        "GO_VERSION": "1.27",
+        "NODE_VERSION": "24",
+        "SST_ENV_SOURCE": ".env.go",
+        "SST_VITE_ENV": {
+          "VITE_FROM_FILE": "file",
+          "VITE_FROM_VARS": "vars"
+        }
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-queue-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-queue-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.go"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        },
+        "SST_RESOURCE_GoAppDatabase": {
+          "database": "app",
+          "host": "db.example.com",
+          "password": "p@ss#word/1",
+          "provider": "planetscale",
+          "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+          "username": "app"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-queue"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "docker-build:index:Image",
+    "name": "GoApp-WebImageGoApp-Web",
+    "parent": "GoApp-Web",
+    "retainOnDelete": true,
+    "inputs": {
+      "buildArgs": {
+        "ASSETS_COMMAND": "",
+        "ASSETS_MODE": "auto",
+        "CONF_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/conf",
+        "CONTAINER_TYPE": "web",
+        "CUSTOM_CONF_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/web",
+        "DEPLOY_PATH": "/pkg/@kirschbaum-development/laravel/GoApp/deploy",
+        "GO_VERSION": "1.27",
+        "NODE_VERSION": "24",
+        "SST_ENV_SOURCE": ".env.go",
+        "SST_VITE_ENV": {
+          "VITE_FROM_FILE": "file",
+          "VITE_FROM_VARS": "vars"
+        }
+      },
+      "buildOnPreview": true,
+      "cacheFrom": [
+        {
+          "registry": {
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-Web-cache"
+          }
+        }
+      ],
+      "cacheTo": [
+        {
+          "registry": {
+            "imageManifest": true,
+            "mode": "max",
+            "ociMediaTypes": true,
+            "ref": "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-Web-cache"
+          }
+        }
+      ],
+      "context": {
+        "location": "<root>"
+      },
+      "dockerfile": {
+        "location": "<root>/pkg/@kirschbaum-development/sst-laravel/Dockerfile.go"
+      },
+      "network": "default",
+      "platforms": [
+        "linux/amd64"
+      ],
+      "push": true,
+      "registries": [
+        {
+          "address": "https://123456789012.dkr.ecr.us-east-1.amazonaws.com",
+          "password": "test",
+          "username": "AWS"
+        }
+      ],
+      "secrets": {
+        "SST_RESOURCE_App": {
+          "name": "app",
+          "stage": "dev"
+        },
+        "SST_RESOURCE_GoAppDatabase": {
+          "database": "app",
+          "host": "db.example.com",
+          "password": "p@ss#word/1",
+          "provider": "planetscale",
+          "type": "pulumi.pulumi.Stack$sst.sst.Linkable",
+          "username": "app"
+        }
+      },
+      "tags": [
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/sst-asset:GoApp-Web"
+      ],
+      "target": "deploy"
+    }
+  },
+  {
+    "type": "pulumi-nodejs:dynamic:Resource",
+    "name": "GoApp-EnvFile.sst.aws.EnvFile",
+    "parent": "GoApp",
+    "dependsOn": [
+      "GoApp-EnvFilesPolicy"
+    ],
+    "inputs": {
+      "autoInject": true,
+      "envFilePath": "<root>/pkg/@kirschbaum-development/laravel/GoApp/deploy/.env",
+      "fingerprint": "eb06f9d3f9e51c82a2d9e5ef5cb719384a9e1ec35a5a8d566898a0fbfca08b0a",
+      "linkedEnvironment": {
+        "secret": {
+          "DATABASE_URL": "mysql://app:p%40ss%23word%2F1@db.example.com:3306/app?tls=true"
+        }
+      },
+      "linkedSecrets": [],
+      "logFormat": "json",
+      "objectKey": "env/<hash>.env",
+      "runtime": "go",
+      "runtimeEnvironment": {
+        "VITE_FROM_VARS": "vars"
+      },
+      "sourcePath": "<root>/.env.go",
+      "storage": {
+        "bucket": "app-dev-goappenvfiles-<random>",
+        "partition": "aws",
+        "region": "us-east-1",
+        "secretName": "/app/dev/sst-laravel/GoApp/multiline-env/GoApp-EnvFile"
+      }
+    }
+  },
+  {
+    "type": "sst:aws:Cluster",
+    "name": "GoApp-Cluster",
+    "parent": "GoApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:LaravelService",
+    "name": "GoApp",
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "GoApp-queue",
+    "parent": "GoApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:aws:Service",
+    "name": "GoApp-Web",
+    "parent": "GoApp",
+    "aliases": [
+      "{\"parent\":\"root stack\"}"
+    ],
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "GoApp-queueDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:DevCommand",
+    "name": "GoApp-WebDev",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Linkable",
+    "name": "GoAppDatabase",
+    "inputs": {}
+  },
+  {
+    "type": "sst:sst:Version",
+    "name": "GoApp-ClusterVersion",
+    "parent": "GoApp-Cluster",
+    "inputs": {}
+  }
+]

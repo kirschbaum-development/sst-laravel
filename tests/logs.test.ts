@@ -313,6 +313,14 @@ describe('logs:errors groups', () => {
     const phpHints = fullLinesHints([php], { stage: 'production' }, window);
     expect(phpHints[0]).toContain('--stage production --no-follow');
     expect(phpHints.slice(1)).toEqual([`  only the PHP errors: add --filter '?ERROR ?CRITICAL ?ALERT ?EMERGENCY ?"PHP Fatal"'`]);
+
+    // A Laravel Go error, typed or logged without a type: the JSON filter finds both.
+    const go = toErrorGroup({ errorKey: '*errors.errorString', class: '*errors.errorString', errorLevel: 'ERROR', count: '1', lastMessage: 'boom', jsonLevel: 'error' }, []);
+    const classless = toErrorGroup({ errorKey: 'payment failed', errorLevel: 'ERROR', count: '1', lastMessage: 'payment failed', jsonLevel: 'error' }, []);
+    expect(classless).toMatchObject({ class: null, json: true });
+    expect(fullLinesHints([go], { stage: 'dev' }, window).slice(1)).toEqual([`  only the Laravel Go errors: add --filter '{ $.level = "error" }'`]);
+    expect(fullLinesHints([classless], { stage: 'dev' }, window).slice(1)).toEqual([`  only the Laravel Rust or Go errors: add --filter '{ $.level = "error" }'`]);
+    expect(fullLinesHints([classless, php], { stage: 'dev' }, window).slice(1)).toHaveLength(2);
   });
 
   it('says the list is cut at --limit by the rows the query returned, though they merge into fewer groups', () => {

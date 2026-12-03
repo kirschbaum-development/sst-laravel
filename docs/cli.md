@@ -45,7 +45,7 @@ Commands that work with a deployed stage (`status`, `ssh`, `command:run`, `logs`
 
 ## `init`
 
-Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. In a [Laravel Rust](rust.md) app, it writes `type: "rust"` with a Postgres database, a queue worker, and an `infra/deploy.sh` that runs the migrations when the web container starts. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
+Creates `sst.config.ts` with a minimal configuration: a VPC and one small web container that reads its environment from `.env.<stage>`. In a [Laravel Rust](rust.md) or [Laravel Go](go.md) app, it writes `type: "rust"` or `type: "go"` with a Postgres database, a queue worker, and an `infra/deploy.sh` that runs the migrations when the web container starts. It installs SST and this package in the project when they are missing, and offers to install the agent skill. See [Getting Started](getting-started.md).
 
 ```bash
 npx sst-laravel init
@@ -83,6 +83,8 @@ It checks:
 - that git ignores each env file on disk and the stage file, by asking `git check-ignore` about the real files.
 
 In a [Laravel Rust](rust.md) app it checks Cargo instead of PHP, a committed `Cargo.lock`, that `.dockerignore` leaves out `target`, a missing or local `APP_URL` (without printing it), and the health route and `trust_proxies` in `src/app.rs`, and skips the PHP checks: the image builds the app and the frontend.
+
+In a [Laravel Go](go.md) app it checks Go instead of PHP, that the image's Go is at least the version `go.mod` needs, a committed `go.sum`, that `.dockerignore` leaves out a local `app` binary, a `DB_CONNECTION` in the env file (which names one of the app's own connections in Laravel Go), a missing or local `APP_URL` (without printing it), and in `bootstrap/app.go` the health route, `m.Proxies`, and the driver of the database `sst.config.ts` creates. It skips the PHP checks too.
 
 Items marked `FIX` make the command exit with an error. Items marked `warn` are worth a look but don't block the deploy.
 
@@ -170,7 +172,7 @@ npx sst-laravel ssh {worker-name} --stage production
 
 ## `command:run`
 
-Runs a command in a running container. The command is prefixed with `php artisan` unless you pass `--raw`. In a [Laravel Rust](rust.md) app, it's prefixed with `app`, the app's binary.
+Runs a command in a running container. The command is prefixed with `php artisan` unless you pass `--raw`. In a [Laravel Rust](rust.md) or [Laravel Go](go.md) app, it's prefixed with `app`, the app's binary.
 
 ```bash
 npx sst-laravel command:run migrate:status --stage production
@@ -182,7 +184,7 @@ npx sst-laravel command:run --raw "php -v" --stage production
 - `--service <service>` - Service to run the command in: `web`, `worker`, or a worker name (default: `web`)
 - `--container <container>` - Container name override
 - `--raw` - Run the command as given, without `php artisan` (or `app`)
-- `--runtime <runtime>` - `php` or `rust` (default: detected from the current folder: a `Cargo.toml` that depends on `laravel-rust`, and no `artisan`)
+- `--runtime <runtime>` - `php`, `rust`, or `go` (default: detected from the current folder: a `Cargo.toml` that depends on `laravel-rust`, or a `go.mod` that requires `go.laravel.com`, and no `artisan`)
 
 ## `logs`
 
@@ -241,7 +243,7 @@ npx sst-laravel env:push [options]
 - `-p, --path <path>` - Secrets Manager path (default: the `RemoteEnvVault` `path` in `sst.config.ts`, or `/{app}/{stage}/env`)
 - `-i, --input <file>` - Input file path (default: `.env`)
 - `-f, --force` - Push without confirmation
-- `--runtime <runtime>` - `php` or `rust`: read the file the way Laravel or Laravel Rust reads it (default: detected from the current folder). A Laravel Rust app's references to other variables (`${NAME}`) are filled in from the file, never from your shell, and pushed as values; the command lists them.
+- `--runtime <runtime>` - `php`, `rust`, or `go`: read the file the way Laravel, Laravel Rust, or Laravel Go reads it (default: detected from the current folder). A Laravel Rust or Go app's references to other variables (`${NAME}`) are filled in from the file, never from your shell, and pushed as values; the command lists them.
 
 **Example:**
 ```bash
@@ -265,7 +267,7 @@ npx sst-laravel env:pull [options]
 - `-p, --path <path>` - Secrets Manager path (default: the `RemoteEnvVault` `path` in `sst.config.ts`, or `/{app}/{stage}/env`)
 - `-o, --output <file>` - Output file path (default: `.env.{stage}`)
 - `-f, --force` - Overwrite existing file without confirmation
-- `--runtime <runtime>` - `php` or `rust`: write the file so Laravel or Laravel Rust reads back the same values (default: detected from the current folder)
+- `--runtime <runtime>` - `php`, `rust`, or `go`: write the file so Laravel, Laravel Rust, or Laravel Go reads back the same values (default: detected from the current folder). For Laravel Go, when a value can't be written so its `.env` reader reads it back (one that ends with `"` or `\` and has both a `'` and a line break), the command writes nothing, names the variables, and exits with an error: a file without them would delete them from the vault on the next `env:push`. Pull with `--runtime php` to get every value.
 
 **Example:**
 ```bash

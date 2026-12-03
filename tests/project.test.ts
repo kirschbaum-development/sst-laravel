@@ -129,7 +129,24 @@ describe('detectRuntime', () => {
 
     expect(resolveRuntimeOption(undefined, dir)).toBe('rust');
     expect(resolveRuntimeOption('php', dir)).toBe('php');
-    expect(() => resolveRuntimeOption('go', dir)).toThrow('--runtime must be "php" or "rust", not "go".');
+    expect(resolveRuntimeOption('go', dir)).toBe('go');
+    expect(() => resolveRuntimeOption('node', dir)).toThrow('--runtime must be "php", "rust", or "go", not "node".');
+  });
+
+  it('finds a Laravel Go app by its go.mod, unless the folder has artisan', () => {
+    const goMod = 'module app\n\ngo 1.27\n\nrequire go.laravel.com v0.1.0\n';
+
+    expect(detectRuntime(folder({ 'go.mod': goMod }))).toBe('go');
+    expect(detectRuntime(folder({ 'go.mod': 'module app\n\nrequire (\n\tgo.laravel.com v0.1.0\n\tgithub.com/x/y v1.0.0\n)\n' }))).toBe('go');
+    expect(detectRuntime(folder({ 'go.mod': goMod, artisan: '' }))).toBe('php');
+    // Another Go module, or a commented requirement, isn't a Laravel Go app.
+    expect(detectRuntime(folder({ 'go.mod': 'module app\n\nrequire github.com/x/y v1.0.0\n// go.laravel.com v0.1.0\n' }))).toBe('php');
+    // Nor is go.laravel.com in a replace or exclude block.
+    expect(detectRuntime(folder({ 'go.mod': 'module app\n\nexclude (\n\tgo.laravel.com v0.1.0\n)\nreplace (\n\tgo.laravel.com v0.1.0 => ../go\n)\n' }))).toBe('php');
+    // A quoted module path is a requirement too.
+    expect(detectRuntime(folder({ 'go.mod': 'module app\n\nrequire "go.laravel.com" v0.1.0\n' }))).toBe('go');
+    expect(detectRuntime(folder({ 'go.mod': 'module app\n\nrequire (\n\t"go.laravel.com" v0.1.0 // indirect\n)\n' }))).toBe('go');
+    expect(detectRuntime(folder({ 'sst.config.ts': 'new LaravelService("App", { type: "go" });' }))).toBe('go');
   });
 
   it("names the app after Cargo.toml's package, unless it's the skeleton's", () => {

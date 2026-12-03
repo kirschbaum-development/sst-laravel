@@ -17,6 +17,13 @@ describe('readVariables', () => {
     expect(resolved).toEqual(['VITE_REVERB_HOST']);
   });
 
+  it("reads a Laravel Go app's file as godotenv does: the last value wins", () => {
+    const { vars, resolved } = readVariables(file, 'go');
+
+    expect(vars).toMatchObject({ APP_NAME: 'My App', HASH: 'a#b', A: 'second', VITE_REVERB_HOST: 'localhost', PRICE: '$5' });
+    expect(resolved).toEqual(['VITE_REVERB_HOST']);
+  });
+
   it("never fills references in from this machine's environment", () => {
     process.env.SST_LARAVEL_TEST_SECRET = 'from-the-shell';
 

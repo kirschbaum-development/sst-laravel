@@ -1,6 +1,7 @@
 import { CustomResourceOptions, Input, Output, dynamic } from '@pulumi/pulumi';
 import { loadEnvFile, parseEnvFile, toEcsEnvFileContent, toEnvFileContent } from './dotenv.js';
 import { loadDotenvyFile, toDotenvyFileContent } from './dotenvy.js';
+import { loadGodotenvFile, toGodotenvFileContent } from './godotenv.js';
 import { AppUrlStatus, classifyAppUrl } from './app-url.js';
 
 export { classifyAppUrl };
@@ -8,7 +9,8 @@ export type { AppUrlStatus };
 
 // The provider runs in Pulumi's dynamic provider host, which gets it
 // serialized: everything it uses must be in this file, `./dotenv`,
-// `./dotenvy`, or `./app-url`, and modules are imported inside the functions.
+// `./dotenvy`, `./godotenv`, or `./app-url`, and modules are imported inside
+// the functions.
 
 /** Where the containers get their variables from, instead of an image file. */
 export interface EnvFileStorage {
@@ -52,12 +54,13 @@ export interface EnvFileInputs {
   /** The containers' own variables, which `${VAR}` in the env file can read. */
   runtimeEnvironment?: Input<Record<string, Input<string>>>;
   /**
-   * `rust` for a Laravel Rust app: the env file is read the way Laravel
-   * Rust reads it (dotenvy), and the resource outputs `publicVariables` and
-   * `appUrlStatus`. Left out for PHP, so a PHP app's inputs don't change.
+   * `rust` for a Laravel Rust app, `go` for a Laravel Go app: the env file
+   * is read the way the app reads it (dotenvy, godotenv), and the resource
+   * outputs `publicVariables` and `appUrlStatus`. Left out for PHP, so a PHP
+   * app's inputs don't change.
    */
-  runtime?: 'rust';
-  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust). */
+  runtime?: 'rust' | 'go';
+  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust and Go). */
   logFormat?: Input<string>;
 }
 
@@ -77,7 +80,7 @@ export interface ResolvedEnvFileInputs {
   storage?: EnvFileStorage;
   objectKey?: string;
   runtimeEnvironment?: Record<string, string>;
-  runtime?: 'rust';
+  runtime?: 'rust' | 'go';
   logFormat?: string;
 }
 
@@ -88,9 +91,9 @@ export interface EnvFileOutputs extends ResolvedEnvFileInputs {
   secretArn?: string;
   /** Variables left out because the images set them. */
   ignoredVariables?: string[];
-  /** Laravel Rust: the `VITE_*` variables, which the frontend build compiles in. */
+  /** Laravel Rust and Go: the `VITE_*` variables, which the frontend build compiles in. */
   publicVariables?: Record<string, string>;
-  /** Laravel Rust: what the `APP_URL` of the environment is, never the URL itself. */
+  /** Laravel Rust and Go: what the `APP_URL` of the environment is, never the URL itself. */
   appUrlStatus?: AppUrlStatus;
 }
 
@@ -132,17 +135,17 @@ const IMAGE_VARIABLES = [
 const IMAGE_VARIABLE_PREFIXES = ['AUTORUN_', 'NGINX_', 'PHP_FPM_', 'PHP_OPCACHE_', 'S6_'];
 
 /**
- * Variables the Laravel Rust image sets (`Dockerfile.rust`), or that would
- * move the app: where the server listens and where the app is. ECS would
- * let the environment override them.
+ * Variables the Laravel Rust and Go images set (`Dockerfile.rust`,
+ * `Dockerfile.go`), or that would move the app: where the server listens
+ * and where the app is. ECS would let the environment override them.
  */
 const RUST_IMAGE_VARIABLES = [
   'APP_BASE_DIR', 'APP_BASE_PATH', 'CONTAINER_TYPE', 'HOME', 'HOSTNAME', 'PATH', 'SERVER_HOST', 'SERVER_PORT',
   ENV_KEYS_VARIABLE,
 ];
 
-export function isImageVariable(name: string, runtime: 'php' | 'rust' = 'php'): boolean {
-  if (runtime === 'rust') {
+export function isImageVariable(name: string, runtime: 'php' | 'rust' | 'go' = 'php'): boolean {
+  if (runtime === 'rust' || runtime === 'go') {
     return RUST_IMAGE_VARIABLES.includes(name) || name.startsWith('S6_');
   }
 
@@ -196,9 +199,9 @@ export class EnvFile extends dynamic.Resource {
   declare public readonly ssm: Output<Record<string, string> | undefined>;
   /** Variables of the env file left out because the images set them. */
   declare public readonly ignoredVariables: Output<string[] | undefined>;
-  /** Laravel Rust: the `VITE_*` variables, for the frontend build. */
+  /** Laravel Rust and Go: the `VITE_*` variables, for the frontend build. */
   declare public readonly publicVariables: Output<Record<string, string> | undefined>;
-  /** Laravel Rust: what the environment's `APP_URL` is good for. */
+  /** Laravel Rust and Go: what the environment's `APP_URL` is good for. */
   declare public readonly appUrlStatus: Output<AppUrlStatus | undefined>;
 
   constructor(name: string, args: EnvFileInputs, opts?: CustomResourceOptions) {
@@ -209,7 +212,7 @@ export class EnvFile extends dynamic.Resource {
         ...args,
         ssm: undefined,
         ignoredVariables: undefined,
-        // Only Laravel Rust apps have them, so a PHP app's resource is the same as before.
+        // Only Laravel Rust and Go apps have them, so a PHP app's resource is the same as before.
         ...(args.runtime ? { publicVariables: undefined, appUrlStatus: undefined } : {}),
       },
       opts,
@@ -233,14 +236,14 @@ async function writeEnvironment(inputs: ResolvedEnvFileInputs, olds?: EnvFileOut
 }
 
 /**
- * The outputs only a Laravel Rust app's resource has: the public variables
- * of the frontend build, and what its `APP_URL` is.
+ * The outputs only a Laravel Rust or Go app's resource has: the public
+ * variables of the frontend build, and what its `APP_URL` is.
  */
 function rustOutputs(
   inputs: ResolvedEnvFileInputs,
   variables: () => Record<string, string>,
 ): Pick<EnvFileOutputs, 'publicVariables' | 'appUrlStatus'> {
-  if (inputs.runtime !== 'rust') {
+  if (inputs.runtime !== 'rust' && inputs.runtime !== 'go') {
     return {};
   }
 
@@ -379,12 +382,14 @@ export function buildContainerVariables(
 ): { variables: Record<string, string>; ignoredVariables: string[] } {
   // A RemoteEnvVault has the values themselves, a file has to be loaded,
   // the way the app reads it.
-  const runtime = inputs.runtime === 'rust' ? 'rust' : 'php';
+  const runtime = inputs.runtime ?? 'php';
   const loaded = inputs.secretPath
     ? { ...source.variables }
     : runtime === 'rust'
       ? loadRustEnvFile(source.content, inputs.runtimeEnvironment)
-      : loadEnvFile(source.content, inputs.runtimeEnvironment);
+      : runtime === 'go'
+        ? loadGoEnvFile(source.content, inputs.runtimeEnvironment)
+        : loadEnvFile(source.content, inputs.runtimeEnvironment);
   const all = inputs.autoInject === false ? loaded : { ...loaded, ...buildAutoInjectedVariables(loaded, inputs) };
   // Without a prototype, so any variable name is kept, `__proto__` included.
   const variables: Record<string, string> = Object.create(null);
@@ -407,6 +412,15 @@ function loadRustEnvFile(content: string, environment?: Record<string, string>):
     return loadDotenvyFile(content, environment);
   } catch (error) {
     throw new Error(`Laravel Rust can't read the environment file: ${(error as Error).message}.`);
+  }
+}
+
+/** Loads an env file the way Laravel Go does, with an error that says so. */
+function loadGoEnvFile(content: string, environment?: Record<string, string>): Record<string, string> {
+  try {
+    return loadGodotenvFile(content, environment);
+  } catch (error) {
+    throw new Error(`Laravel Go can't read the environment file: ${(error as Error).message}.`);
   }
 }
 
@@ -673,6 +687,12 @@ export function buildEnvFileContent(source: EnvFileSource, inputs: ResolvedEnvFi
   // added variables wouldn't override the source: write the resolved ones.
   if (inputs.runtime === 'rust') {
     return toDotenvyFileContent(buildContainerVariables(source, inputs).variables) + '\n';
+  }
+
+  // Laravel Go keeps the last value, but `${VAR}` reads the file only, so
+  // the resolved variables are written too, as for Laravel Rust.
+  if (inputs.runtime === 'go') {
+    return toGodotenvFileContent(buildContainerVariables(source, inputs).variables) + '\n';
   }
 
   const content = source.content.replace(/\s+$/, '');

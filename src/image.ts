@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CustomResourceOptions, Input, output, Resource } from '@pulumi/pulumi';
 import { appendDependsOn, composeTransform } from './service-args.js';
-import { DEFAULT_NODE_VERSION, DEFAULT_RUST_VERSION } from './runtime.js';
+import { BinaryRuntime, DEFAULT_GO_VERSION, DEFAULT_NODE_VERSION, DEFAULT_RUST_VERSION } from './runtime.js';
 
 /** Additional extension names, passed as words to install-php-extensions. */
 export function serializePhpExtensions(extensions: string[]): string {
@@ -43,8 +43,8 @@ export function managedImageTransform(environmentFile?: Resource, user?: unknown
   };
 }
 
-/** How the Laravel Rust image builds the frontend: `config.rust.assets`. */
-export function resolveAssetsArgs(assets: string | false | undefined): { ASSETS_MODE: string; ASSETS_COMMAND: string } {
+/** How the Laravel Rust or Go image builds the frontend: `config.rust.assets` or `config.go.assets`. */
+export function resolveAssetsArgs(assets: string | false | undefined, option = 'config.rust.assets'): { ASSETS_MODE: string; ASSETS_COMMAND: string } {
   if (assets === undefined) {
     return { ASSETS_MODE: 'auto', ASSETS_COMMAND: '' };
   }
@@ -54,7 +54,7 @@ export function resolveAssetsArgs(assets: string | false | undefined): { ASSETS_
   }
 
   if (typeof assets !== 'string' || !assets.trim() || assets.includes('\0')) {
-    throw new Error('config.rust.assets must be a shell command, or false to skip the frontend build.');
+    throw new Error(`${option} must be a shell command, or false to skip the frontend build.`);
   }
 
   return { ASSETS_MODE: 'command', ASSETS_COMMAND: assets };
@@ -135,14 +135,15 @@ export function environmentSourceInContext(absSitePath: string, file: unknown): 
   return paths.size > 0 ? [...paths].join('\n') : undefined;
 }
 
-export interface RustImageOptions {
-  /** `config.rust.version`. */
+/** How a Laravel Rust or Go image is built: `config.rust` or `config.go`. */
+export interface BinaryImageOptions {
+  /** `config.rust.version` or `config.go.version`. */
   version?: Input<string>;
-  /** `config.rust.node`. */
+  /** `config.rust.node` or `config.go.node`. */
   node?: Input<string>;
-  /** `config.rust.binary`. */
+  /** `config.rust.binary` (Laravel Rust only). */
   binary?: Input<string>;
-  /** `config.rust.assets`. */
+  /** `config.rust.assets` or `config.go.assets`. */
   assets?: Input<string | false>;
   /** The public variables of the frontend build (`serializeViteEnvironment`). */
   viteEnvironment?: Input<string>;
@@ -155,11 +156,14 @@ export interface RustImageOptions {
   containerType: 'web' | 'cli';
 }
 
+/** @deprecated Use `BinaryImageOptions`. */
+export type RustImageOptions = BinaryImageOptions;
+
 export interface ImageOptions {
-  /** Builds `Dockerfile.<role>`: `web`, `worker`, or `rust` for Laravel Rust. */
-  role: 'web' | 'worker' | 'rust';
-  /** With `role: 'rust'`. */
-  rust?: RustImageOptions;
+  /** Builds `Dockerfile.<role>`: `web`, `worker`, `rust` for Laravel Rust, or `go` for Laravel Go. */
+  role: 'web' | 'worker' | BinaryRuntime;
+  /** With `role: 'rust'` or `'go'`. */
+  build?: BinaryImageOptions;
   /** The app folder, the Docker build context. */
   sitePath: Input<string>;
   /** The app folder as an absolute path. */
@@ -189,30 +193,38 @@ export function buildImage(options: ImageOptions) {
     .resolve(options.packagePath, `Dockerfile.${options.role}`)
     .replace(options.absSitePath, '.');
 
-  if (options.role === 'rust') {
-    const rust = options.rust ?? { containerType: 'web' };
+  if (options.role === 'rust' || options.role === 'go') {
+    const role = options.role;
+    const build = options.build ?? { containerType: 'web' };
+    const option = `config.${role}`;
+
+    if (role === 'go' && build.binary !== undefined) {
+      throw new Error('config.go has no binary option: a Laravel Go app\'s main package is the module root.');
+    }
 
     return {
       context: options.sitePath,
       dockerfile,
       target: 'deploy',
       args: {
-        RUST_VERSION: checkedName('config.rust.version', rust.version ?? DEFAULT_RUST_VERSION, VERSION, '"1.100"'),
-        NODE_VERSION: checkedName('config.rust.node', rust.node ?? DEFAULT_NODE_VERSION, VERSION, '"24"'),
-        ...(rust.binary !== undefined ? { BINARY: checkedName('config.rust.binary', rust.binary, BINARY, '"example-app"') } : {}),
-        ...(typeof rust.assets === 'string' || rust.assets === false || rust.assets === undefined
-          ? resolveAssetsArgs(rust.assets)
+        ...(role === 'rust'
+          ? { RUST_VERSION: checkedName(`${option}.version`, build.version ?? DEFAULT_RUST_VERSION, VERSION, '"1.100"') }
+          : { GO_VERSION: checkedName(`${option}.version`, build.version ?? DEFAULT_GO_VERSION, VERSION, '"1.27"') }),
+        NODE_VERSION: checkedName(`${option}.node`, build.node ?? DEFAULT_NODE_VERSION, VERSION, '"24"'),
+        ...(build.binary !== undefined ? { BINARY: checkedName(`${option}.binary`, build.binary, BINARY, '"example-app"') } : {}),
+        ...(typeof build.assets === 'string' || build.assets === false || build.assets === undefined
+          ? resolveAssetsArgs(build.assets, `${option}.assets`)
           : {
-              ASSETS_MODE: output(rust.assets).apply((assets) => resolveAssetsArgs(assets).ASSETS_MODE),
-              ASSETS_COMMAND: output(rust.assets).apply((assets) => resolveAssetsArgs(assets).ASSETS_COMMAND),
+              ASSETS_MODE: output(build.assets).apply((assets) => resolveAssetsArgs(assets, `${option}.assets`).ASSETS_MODE),
+              ASSETS_COMMAND: output(build.assets).apply((assets) => resolveAssetsArgs(assets, `${option}.assets`).ASSETS_COMMAND),
             }),
-        SST_VITE_ENV: output(rust.viteEnvironment ?? '{}'),
-        ...(rust.environmentSource ? { SST_ENV_SOURCE: rust.environmentSource } : {}),
+        SST_VITE_ENV: output(build.viteEnvironment ?? '{}'),
+        ...(build.environmentSource ? { SST_ENV_SOURCE: build.environmentSource } : {}),
         ...(options.buildCommands !== undefined ? { BUILD_COMMANDS: output(options.buildCommands).apply(serializeBuildCommands) } : {}),
         ...(options.confPath ? { CONF_PATH: relative(options.confPath) } : {}),
         CUSTOM_CONF_PATH: relative(options.servicesPath),
         DEPLOY_PATH: relative(options.deployPath),
-        CONTAINER_TYPE: rust.containerType,
+        CONTAINER_TYPE: build.containerType,
       },
     };
   }

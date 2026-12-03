@@ -229,7 +229,7 @@ const buildStage = (app: Awaited<ReturnType<typeof buildApp>>, label: string, st
 async function buildPlanImage(context: string, app: string, plan: ServicePlan, deployPath: string, confPath: string, config: LaravelArgs['config']) {
   const image = buildImage({
     role: plan.image,
-    rust: {
+    build: {
       ...config?.rust,
       viteEnvironment: serializeViteEnvironment(viteEnvironment),
       environmentSource: environmentSourceInContext(context, config?.environment?.file),

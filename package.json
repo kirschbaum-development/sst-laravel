@@ -25,6 +25,7 @@
     "Dockerfile.web",
     "Dockerfile.worker",
     "Dockerfile.rust",
+    "Dockerfile.go",
     ".dockerignore",
     "resources/boost/skills"
   ],

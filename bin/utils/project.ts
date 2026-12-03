@@ -52,8 +52,54 @@ const readCargoName = (cwd: string): string | null => {
   }
 };
 
-/** What the app in a folder is written in: Laravel (PHP), or Laravel Rust. */
-export type ProjectRuntime = 'php' | 'rust';
+/** What the app in a folder is written in: Laravel (PHP), Laravel Rust, or Laravel Go. */
+export type ProjectRuntime = 'php' | 'rust' | 'go';
+
+/** The runtimes `--runtime` takes. */
+export const PROJECT_RUNTIMES: ProjectRuntime[] = ['php', 'rust', 'go'];
+
+/** Laravel Rust and Laravel Go apps run their binary, `app`, in the containers. */
+export const isBinaryProjectRuntime = (runtime: ProjectRuntime): boolean => runtime === 'rust' || runtime === 'go';
+
+/** The framework's name, for messages. */
+export const projectFrameworkName = (runtime: ProjectRuntime): string =>
+  runtime === 'rust' ? 'Laravel Rust' : runtime === 'go' ? 'Laravel Go' : 'Laravel';
+
+/**
+ * Whether go.mod requires `go.laravel.com`: on a `require` line, or in a
+ * `require ( ... )` block, as a bare or quoted module path. Not in a
+ * `replace`, `exclude`, or other block, and not in a comment.
+ */
+export const requiresLaravelGo = (goMod: string): boolean => {
+  const module = /^(?:go\.laravel\.com|"go\.laravel\.com"|`go\.laravel\.com`)\s+v/;
+  let block: string | null = null;
+
+  for (const raw of goMod.split('\n')) {
+    const line = raw.replace(/\/\/.*$/, '').trim();
+
+    if (block !== null) {
+      if (line === ')') {
+        block = null;
+      } else if (block === 'require' && module.test(line)) {
+        return true;
+      }
+      continue;
+    }
+
+    const opening = line.match(/^(\w+)\s*\($/);
+    if (opening) {
+      block = opening[1];
+      continue;
+    }
+
+    const require = line.match(/^require\s+(.*)$/);
+    if (require && module.test(require[1])) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 /**
  * A dependency on `laravel-rust`, written any way Cargo allows: `laravel-rust
@@ -64,8 +110,8 @@ const LARAVEL_RUST_DEPENDENCY = /^\s*laravel-rust(\.workspace)?\s*=|^\[[\w.-]*de
 
 /**
  * `rust` when the folder's Cargo.toml depends on `laravel-rust` and there is
- * no `artisan`, or when its sst.config.ts deploys `type: "rust"`; `php`
- * otherwise.
+ * no `artisan`, `go` when its go.mod requires `go.laravel.com` and there is
+ * no `artisan`, or the `type` its sst.config.ts deploys; `php` otherwise.
  */
 export const detectRuntime = (cwd: string): ProjectRuntime => {
   if (fs.existsSync(path.join(cwd, 'artisan'))) {
@@ -84,7 +130,13 @@ export const detectRuntime = (cwd: string): ProjectRuntime => {
     return 'rust';
   }
 
-  return /\btype\s*:\s*["']rust["']/.test(stripComments(read('sst.config.ts') || read('sst.config.js'))) ? 'rust' : 'php';
+  if (requiresLaravelGo(read('go.mod'))) {
+    return 'go';
+  }
+
+  const type = stripComments(read('sst.config.ts') || read('sst.config.js')).match(/\btype\s*:\s*["'](rust|go)["']/)?.[1];
+
+  return type === 'rust' || type === 'go' ? type : 'php';
 };
 
 /**
@@ -156,11 +208,11 @@ export const resolveRuntimeOption = (option: string | undefined, cwd: string): P
     return detectRuntime(cwd);
   }
 
-  if (option !== 'php' && option !== 'rust') {
-    throw new Error(`--runtime must be "php" or "rust", not "${option}".`);
+  if (!PROJECT_RUNTIMES.includes(option as ProjectRuntime)) {
+    throw new Error(`--runtime must be "php", "rust", or "go", not "${option}".`);
   }
 
-  return option;
+  return option as ProjectRuntime;
 };
 
 const readEnvAppName = (cwd: string): string | null => {

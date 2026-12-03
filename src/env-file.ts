@@ -7,6 +7,7 @@ import { buildLinkedEnvironment } from './links';
 import { EnvFile, EnvFileInputs, isImageVariable, stableStringify } from './env-file-resource';
 import { EnvStorage, envFileStorageInput } from './env-storage';
 import { parseEnvFile } from './dotenv';
+import { loadGodotenvFile } from './godotenv';
 import { fingerprintSecrets, pullSecrets } from './secrets-manager';
 
 /**
@@ -38,15 +39,15 @@ export interface EnvironmentFileOptions {
   storage?: EnvStorage;
   /** The containers' own variables, which `${VAR}` in the env file can read. */
   runtimeEnvironment?: Input<Record<string, Input<string>>>;
-  /** `rust` for a Laravel Rust app (see `EnvFileInputs.runtime`). */
-  runtime?: 'rust';
-  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust). */
+  /** `rust` for a Laravel Rust app, `go` for a Laravel Go app (see `EnvFileInputs.runtime`). */
+  runtime?: 'rust' | 'go';
+  /** `LOG_FORMAT`, added when the source sets none (Laravel Rust and Go). */
   logFormat?: string;
-  /** The region the app is deployed to (Laravel Rust's AWS_DEFAULT_REGION). */
+  /** The region the app is deployed to (Laravel Rust's and Go's AWS_DEFAULT_REGION). */
   region?: Input<string>;
   /**
    * Create the resource without `file` or `secrets`, for the variables the
-   * package adds alone (a Laravel Rust app with linked resources).
+   * package adds alone (a Laravel Rust or Go app with linked resources).
    */
   withoutSource?: boolean;
 }
@@ -84,14 +85,20 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
     options.messages.push(message);
   }
 
+  const sourceNames = source ? sourceVariables(source.toString('utf8'), options.runtime) : undefined;
+
+  if (sourceNames) {
+    warnAboutGoDbConnection(sourceNames, options.messages, options.runtime);
+  }
+
   if (options.storage) {
     // Nothing secret goes into the images, previews included.
     fs.mkdirSync(path.dirname(envFilePath), { recursive: true });
     fs.writeFileSync(envFilePath, PLACEHOLDER_ENV_FILE);
     fs.chmodSync(envFilePath, 0o600);
 
-    if (source) {
-      warnAboutImageVariables(Object.keys(parseEnvFile(source.toString('utf8'))), options.messages, options.runtime);
+    if (sourceNames) {
+      warnAboutImageVariables(Object.keys(sourceNames), options.messages, options.runtime);
     }
   } else if (runtime.isDryRun() && !fs.existsSync(envFilePath)) {
     // Previews don't create the resource, but may build the images: give them
@@ -134,6 +141,10 @@ export function prepareEnvironmentFile(options: EnvironmentFileOptions): Environ
 
           if (options.storage && variables) {
             warnAboutImageVariables(Object.keys(variables), options.messages, options.runtime);
+          }
+
+          if (variables) {
+            warnAboutGoDbConnection(variables, options.messages, options.runtime);
           }
 
           return fingerprintSecrets(variables);
@@ -183,14 +194,48 @@ export function envFileObjectKey(inputs: EnvFileInputs): Output<string> {
 }
 
 /**
+ * The variables of the env file, for the deploy's messages: read the way a
+ * Laravel Go app reads it (godotenv also takes `KEY: value`), or else as
+ * phpdotenv does. A file Laravel Go can't read gives none here: the
+ * deploy fails on it with the line.
+ */
+function sourceVariables(content: string, runtime?: 'rust' | 'go'): Record<string, string> {
+  if (runtime !== 'go') {
+    return parseEnvFile(content);
+  }
+
+  try {
+    return loadGodotenvFile(content);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * In Laravel Go, `DB_CONNECTION` names one of the connections the app adds
+ * itself, and the app stops when it names another, as a PHP habit such as
+ * `pgsql` does. The deploy can't see the app's connections, so it says so
+ * rather than fail.
+ */
+function warnAboutGoDbConnection(variables: Record<string, string>, messages: string[], runtime?: 'rust' | 'go') {
+  if (runtime !== 'go' || !variables.DB_CONNECTION) {
+    return;
+  }
+
+  const message = `The environment sets DB_CONNECTION=${JSON.stringify(variables.DB_CONNECTION)}. In Laravel Go it names one of the connections the app adds to cfg.Database.Connections, and the app stops when it names another; remove it unless it names one of yours (DATABASE_URL is the default connection).`;
+  console.warn(`[sst-laravel] ${message}`);
+  messages.push(message);
+}
+
+/**
  * Variables the images set are left out of what ECS sets: Laravel never let
  * the `.env` override them, so they had no effect there either.
  */
-function warnAboutImageVariables(names: string[], messages: string[], runtime?: 'rust') {
+function warnAboutImageVariables(names: string[], messages: string[], runtime?: 'rust' | 'go') {
   const ignored = names.filter((name) => isImageVariable(name, runtime ?? 'php'));
 
   if (ignored.length > 0) {
-    const message = runtime === 'rust'
+    const message = runtime === 'rust' || runtime === 'go'
       ? `The environment sets ${ignored.join(', ')}, which the container image sets: where the server listens and where the app is. They are left out.`
       : `The environment sets ${ignored.join(', ')}, which the container image sets. They are left out, as Laravel ignored them in the .env. Set them in config.environment.vars to change them.`;
     console.warn(`[sst-laravel] ${message}`);

@@ -17,6 +17,8 @@ export interface RustAppUrlOptions {
 }
 
 export interface RustTaskDefinitionOptions {
+  /** The framework, for messages: `Laravel Rust` (the default) or `Laravel Go`. */
+  framework?: string;
   /** Seconds ECS gives the container to stop before it kills it. */
   stopTimeout?: number;
   /** Set `APP_URL` when the environment has no usable one. */
@@ -50,6 +52,7 @@ export function rustTaskDefinition(options: RustTaskDefinitionOptions) {
       output(appUrl?.vars ?? {}).apply((vars) => vars?.APP_URL),
     ]).apply(([definitions, target, status, varsAppUrl]) => {
       const result = updateContainerDefinitions(definitions, {
+        framework: options.framework,
         stopTimeout: options.stopTimeout,
         appUrl: appUrl ? { target, environmentStatus: status, varsAppUrl: varsAppUrl as string | undefined } : undefined,
       });
@@ -73,6 +76,8 @@ export function rustTaskDefinition(options: RustTaskDefinitionOptions) {
 export function updateContainerDefinitions(
   definitions: string,
   options: {
+    /** For messages: `Laravel Rust` (the default) or `Laravel Go`. */
+    framework?: string;
     stopTimeout?: number;
     appUrl?: { target?: string; environmentStatus?: AppUrlStatus; varsAppUrl?: string };
   },
@@ -83,7 +88,7 @@ export function updateContainerDefinitions(
   // ECS sets a container variable over the uploaded file, an empty one too.
   if (appUrl && appUrl.varsAppUrl !== undefined && varsStatus !== 'usable') {
     throw new Error(
-      `config.environment.vars.APP_URL must be the app's public http(s) URL: Laravel Rust answers 400 to requests for any other host. It is ${varsStatus === 'loopback' ? 'a local address' : varsStatus === 'missing' ? 'empty' : 'not an http(s) URL'}.`,
+      `config.environment.vars.APP_URL must be the app's public http(s) URL: ${options.framework ?? 'Laravel Rust'} answers 400 to requests for any other host. It is ${varsStatus === 'loopback' ? 'a local address' : varsStatus === 'missing' ? 'empty' : 'not an http(s) URL'}.`,
     );
   }
 

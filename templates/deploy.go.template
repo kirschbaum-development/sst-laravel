@@ -1,0 +1,20 @@
+#!/bin/sh
+
+# This script runs when a container starts, before the app.
+# Add your deployment commands here.
+# CONTAINER_TYPE is "web" for the web service, "cli" for workers.
+#
+# Every web container runs it. Laravel Go's migrate holds a database lock,
+# so containers that start together run each migration once.
+
+# Exit on error
+set -e
+
+cd "$APP_BASE_DIR"
+
+if [ "$CONTAINER_TYPE" = "web" ]; then
+    echo "🚀 Running the migrations..."
+    app migrate --force
+else
+    echo "👉 Skipping the migrations: this is not the web container"
+fi

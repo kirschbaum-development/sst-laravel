@@ -100,9 +100,13 @@ describe('the Laravel Rust image', () => {
     phpExtensions: undefined,
     role: 'rust',
     confPath: '/app/.sst/laravel/conf',
-    rust: { binary: 'example-app', containerType: 'web' },
+    build: { binary: 'example-app', containerType: 'web' },
   });
   const { content, stages } = parseDockerfile(dockerfile);
+
+  it('passes the binary', () => {
+    expect(image.args).toHaveProperty('BINARY', 'example-app');
+  });
 
   it('builds the deploy stage, from the assets and build stages', () => {
     expect(image.target).toBe('deploy');
@@ -166,6 +170,74 @@ describe('the Laravel Rust image', () => {
   it('listens where the load balancer forwards, without setting APP_ENV', () => {
     expect(content).toContain('SERVER_HOST=0.0.0.0');
     expect(content).toContain('SERVER_PORT=8080');
+    expect(content).not.toMatch(/APP_ENV=/);
+  });
+});
+
+describe('the Laravel Go image', () => {
+  const dockerfile = 'Dockerfile.go';
+  const image = buildImage({
+    ...imageOptions,
+    phpExtensions: undefined,
+    role: 'go',
+    confPath: '/app/.sst/laravel/conf',
+    build: { containerType: 'web', environmentSource: '.env.production' },
+  });
+  const { content, stages } = parseDockerfile(dockerfile);
+
+  it('builds the deploy stage, from the assets and build stages', () => {
+    expect(image.target).toBe('deploy');
+    expect(Object.keys(stages)).toEqual(expect.arrayContaining(['assets', 'build', 's6-build', 'base', 'deploy']));
+    expect(stages.deploy.copiesFrom).toEqual(expect.arrayContaining(['assets', 'build']));
+  });
+
+  it('only passes build args Dockerfile.go reads', () => {
+    expect(argsReadBy(dockerfile, image.target)).toEqual(expect.arrayContaining(Object.keys(image.args)));
+  });
+
+  it('cross-compiles the binary on the build platform, without cgo, with the image\'s own Go', () => {
+    expect(content).toMatch(/^FROM --platform=\$BUILDPLATFORM [^\n]* AS assets$/m);
+    expect(content).toMatch(/^FROM --platform=\$BUILDPLATFORM golang:[^\n]* AS build$/m);
+    expect(content).toContain('CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOTOOLCHAIN=local');
+    expect(content).toContain('go build -trimpath -buildvcs=false');
+  });
+
+  it('never copies .sst, local env files, or build outputs into a layer', () => {
+    const copies = content.split(/^RUN /m).filter((step) => step.includes('find /app-source'));
+
+    expect(copies).toHaveLength(2);
+    for (const step of copies) {
+      for (const excluded of ['.sst', 'node_modules', '.env', "'.env.*'"]) {
+        expect(step).toContain(`! -name ${excluded}`);
+      }
+      // The binary `go build -o app .` writes, but not a package folder named app.
+      expect(step).toContain('! \\( -name app -type f \\)');
+      expect(step).toContain('rm -f /app/public/hot');
+      expect(step).toContain('while IFS= read -r source; do [ -z "$source" ] || rm -f -- "/app/$source"; done');
+      expect(step).toContain('find /app/storage -mindepth 1 ! -type d ! -name .gitignore -delete');
+    }
+    expect(content).not.toContain('--exclude');
+    expect(content).not.toMatch(/^COPY[^\n]*\.env/m);
+  });
+
+  it('ships the binary, public/, and storage/, but no source: bootstrap/ is a Go package', () => {
+    const copies = content.match(/^COPY --from=[^\n]*/gm)!;
+
+    expect(copies).toEqual(expect.arrayContaining([
+      'COPY --from=assets /app/public ./public',
+      'COPY --from=assets --chown=www-data:www-data /app/storage ./storage',
+      'COPY --from=build /out/app /usr/local/bin/app',
+    ]));
+    expect(content).not.toMatch(/^COPY --from=assets \/app\/bootstrap/m);
+  });
+
+  it('stops on SIGTERM, runs s6-overlay as www-data, and listens where the load balancer forwards', () => {
+    expect(content).toMatch(/^STOPSIGNAL SIGTERM$/m);
+    expect(content).toMatch(/^CMD \["\/init"\]$/m);
+    expect(content).toMatch(/^USER www-data$/m);
+    expect(content).toContain('SERVER_HOST=0.0.0.0');
+    expect(content).toContain('SERVER_PORT=8080');
+    expect(content).toContain('APP_BASE_PATH=/var/www/html');
     expect(content).not.toMatch(/APP_ENV=/);
   });
 });
