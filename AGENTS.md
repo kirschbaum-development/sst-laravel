@@ -50,3 +50,7 @@ This project is an NPM package, and it is an extension of SST to add some functi
   * workers[].link
   * Any option that's not yet implemented
 - The generated file should be called `api.md` and should be placed in the `docs` directory.
+
+## Pull Requests and Issues
+
+- Follow [AI_POLICY.md](AI_POLICY.md) when preparing a pull request or issue for this repository.

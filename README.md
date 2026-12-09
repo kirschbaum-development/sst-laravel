@@ -22,6 +22,10 @@ Installation, configuration, deployment, and troubleshooting are covered in the 
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
+## Contributing
+
+If you're using AI tools, please read our [AI policy](AI_POLICY.md) before creating an issue or pull request.
+
 ## Security
 
 If you discover any security related issues, please email security@kirschbaumdevelopment.com instead of using the issue tracker.
